@@ -1,0 +1,12 @@
+disable sshd.service
+enable sshd-keygen.service
+enable ovos-ssh-key-provision.service
+enable NetworkManager.service
+enable mglru.service
+disable pipewire-manager.socket
+disable pipewire-pulse.service
+disable pipewire-pulse.socket
+disable pipewire.service
+disable pipewire.socket
+disable wireplumber.service
+disable wireplumber@.service

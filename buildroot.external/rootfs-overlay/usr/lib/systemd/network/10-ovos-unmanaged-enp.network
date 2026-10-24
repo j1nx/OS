@@ -1,0 +1,8 @@
+# PCI-path-named network interfaces are managed by NetworkManager.
+# systemd-networkd is reserved for internal OVOS virtual networking.
+
+[Match]
+Name=enp*
+
+[Link]
+Unmanaged=yes

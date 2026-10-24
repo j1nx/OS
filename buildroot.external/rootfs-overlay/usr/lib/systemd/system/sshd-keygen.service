@@ -1,0 +1,15 @@
+[Unit]
+Description=Generate persistent OpenSSH host keys
+DefaultDependencies=no
+After=local-fs.target
+Before=sockets.target
+
+[Service]
+Type=oneshot
+StateDirectory=ssh
+StateDirectoryMode=0700
+ExecStart=/usr/libexec/ovos-ssh-hostkeys
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sockets.target

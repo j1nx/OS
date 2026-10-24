@@ -1,0 +1,29 @@
+Subject: [PATCH] mkosi: skip hwdb generation when no source files exist
+
+Do not invoke systemd-hwdb when the image contains no hwdb source files.
+This avoids requiring the host systemd-hwdb binary to be exposed inside
+mkosi's sandbox for images that do not use a hardware database.
+
+--- a/mkosi/__init__.py
++++ b/mkosi/__init__.py
+@@ -3225,6 +3225,20 @@ def run_hwdb(context: Context) -> None:
+     ):
+         return
+ 
++    hwdb_dirs = (
++        context.root / "etc/udev/hwdb.d",
++        context.root / "run/udev/hwdb.d",
++        context.root / "usr/local/lib/udev/hwdb.d",
++        context.root / "usr/lib/udev/hwdb.d",
++        context.root / "lib/udev/hwdb.d",
++    )
++    if not any(
++        directory.is_dir() and next(directory.glob("*.hwdb"), None)
++        for directory in hwdb_dirs
++    ):
++        logging.info("No hwdb files found, not generating hwdb")
++        return
++
+     if not context.config.find_binary("systemd-hwdb"):
+         logging.warning("systemd-hwdb is not installed, not generating hwdb")
+         return

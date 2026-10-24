@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/mkosi/Config.in.host"

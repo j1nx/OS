@@ -1,0 +1,8 @@
+enable ovos-audio-profile.service
+disable pipewire.service
+disable pipewire.socket
+disable pipewire-manager.socket
+disable pipewire-pulse.service
+disable pipewire-pulse.socket
+disable wireplumber.service
+disable wireplumber@.service

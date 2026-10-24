@@ -1,0 +1,13 @@
+[Unit]
+Description=Select the OVOS system audio profile
+Requires=systemd-tmpfiles-setup.service
+After=systemd-tmpfiles-setup.service
+Before=default.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ovos-audio-profile
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target

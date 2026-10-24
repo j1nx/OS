@@ -1,0 +1,19 @@
+[Unit]
+Description=Provision initial OVOS SSH public keys from the boot partition
+DefaultDependencies=no
+After=local-fs.target
+RequiresMountsFor=/boot /home/ovos
+Before=sshd-extra.socket sockets.target
+Conflicts=shutdown.target
+ConditionPathExists=!/var/lib/ovos-ssh-provisioning/complete
+
+[Service]
+Type=oneshot
+UMask=0077
+StateDirectory=ovos-ssh-provisioning
+StateDirectoryMode=0700
+ExecStart=/usr/libexec/ovos-ssh-key-provision
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sockets.target

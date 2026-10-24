@@ -1,0 +1,25 @@
+From 52c2c6ca35ad1bbe7a5e2f658a2710d0aed0e550 Mon Sep 17 00:00:00 2001
+From: j1nx <p.steenbergen@j1nx.nl>
+Date: Sat, 26 Sep 2026 06:50:52 +0200
+Subject: [PATCH] Enable SYSTEM_TABLE_MODE_DT as default for rpi4
+
+---
+ Platform/RaspberryPi/RPi4/RPi4.dsc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Platform/RaspberryPi/RPi4/RPi4.dsc b/Platform/RaspberryPi/RPi4/RPi4.dsc
+index 9db2ea8cb5..22a92da5df 100644
+--- a/Platform/RaspberryPi/RPi4/RPi4.dsc
++++ b/Platform/RaspberryPi/RPi4/RPi4.dsc
+@@ -506,7 +506,7 @@
+   # 1 - SYSTEM_TABLE_MODE_BOTH
+   # 2 - SYSTEM_TABLE_MODE_DT
+   #
+-  gRaspberryPiTokenSpaceGuid.PcdSystemTableMode|L"SystemTableMode"|gConfigDxeFormSetGuid|0x0|0
++  gRaspberryPiTokenSpaceGuid.PcdSystemTableMode|L"SystemTableMode"|gConfigDxeFormSetGuid|0x0|2
+ 
+   #
+   # Enable a fan in the ACPI thermal zone on GPIO pin #
+-- 
+2.55.0
+

@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+key_dir=/var/lib/ssh
+key="$key_dir/ssh_host_ed25519_key"
+
+mkdir -p "$key_dir"
+chmod 0700 "$key_dir"
+
+if [ ! -s "$key" ]; then
+    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key"
+fi
+
+if [ ! -s "$key" ]; then
+    echo "ERROR: SSH host key is missing." >&2
+    exit 1
+fi
+
+chmod 0600 "$key"
+
+if [ -f "$key.pub" ]; then
+    chmod 0644 "$key.pub"
+fi

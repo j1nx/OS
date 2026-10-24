@@ -1,0 +1,4 @@
+[Unit]
+Description=OpenVoiceOS System-Wide Audio Stack
+Requires=pipewire.socket
+Wants=pipewire.service pipewire-manager.socket pipewire-pulse.socket wireplumber.service

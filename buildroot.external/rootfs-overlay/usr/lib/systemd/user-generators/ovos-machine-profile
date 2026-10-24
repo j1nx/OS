@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -eq 1 ]; then
+    normal_dir=$1
+    early_dir=$1
+    late_dir=$1
+elif [ "$#" -eq 3 ]; then
+    normal_dir=$1
+    early_dir=$2
+    late_dir=$3
+else
+    printf '%s\n' "ovos-machine-profile: expected one or three output directories" >&2
+    exit 1
+fi
+
+make_link() {
+    link_path=$1
+    target=$2
+    mkdir -p "${link_path%/*}"
+    ln -s "$target" "$link_path"
+}
+
+for unit in \
+    pipewire.service \
+    pipewire.socket \
+    pipewire-pulse.service \
+    pipewire-pulse.socket \
+    wireplumber.service \
+    'wireplumber@.service' \
+    pipewire-session-manager.service
+do
+    make_link "$early_dir/$unit" /dev/null
+done
+
+exit 0

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_HOST_MKOSI
+	bool "host mkosi"
+	help
+	  mkosi is a tool for generating OS images using systemd tooling.
+	  This version is built for and installed on the Buildroot host.

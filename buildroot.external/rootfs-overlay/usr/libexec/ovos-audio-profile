@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+
+config=/etc/ovos/machine-profile.conf
+profile=chat-only
+
+if [ -r "$config" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            OVOS_MACHINE_PROFILE=*) profile=${line#OVOS_MACHINE_PROFILE=} ;;
+            ''|'#'*) ;;
+            *) profile=invalid ;;
+        esac
+    done < "$config"
+fi
+
+case "$profile" in
+    audio)
+        exec /usr/bin/systemctl start ovos-audio.target
+        ;;
+    chat-only)
+        ;;
+    *)
+        printf '%s\n' \
+            "ovos-audio-profile: invalid or missing profile; using chat-only" >&2
+        ;;
+esac
+
+# Stop any system audio units before applying runtime masks.
+# This is also defensive against accidental manual enablement.
+ /usr/bin/systemctl stop \
+    ovos-audio.target \
+    pipewire-pulse.service \
+    pipewire.service \
+    wireplumber.service \
+    pipewire.socket \
+    pipewire-manager.socket \
+    pipewire-pulse.socket || true
+
+/usr/bin/systemctl mask --runtime \
+    ovos-audio.target \
+    pipewire.service \
+    pipewire.socket \
+    pipewire-manager.socket \
+    pipewire-pulse.service \
+    pipewire-pulse.socket \
+    wireplumber.service \
+    'wireplumber@.service'
