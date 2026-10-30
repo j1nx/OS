@@ -1,0 +1,47 @@
+# TODO — research and implementation documents
+
+This directory contains focused research notes, engineering gates and implementation designs that support the OpenVoiceOS OS architecture. These documents provide detail for specific work items; they do not replace the repository's canonical architecture, implementation-status or roadmap documents.
+
+## Documentation ownership
+
+Use the root-level documents as the project-wide source of truth:
+
+- [`../README.md`](../README.md) — public project overview and entry point.
+- [`../DEVELOPMENT.md`](../DEVELOPMENT.md) — repository, build pipeline and evidence-based implementation status.
+- [`../ARCHITECTURE.md`](../ARCHITECTURE.md) — accepted architectural decisions and system contracts.
+- [`../ROADMAP.md`](../ROADMAP.md) — milestone status, evidence and remaining acceptance work.
+- [`../SECURITY.md`](../SECURITY.md) and [`../ENCRYPTION.md`](../ENCRYPTION.md) — security and data-at-rest policy.
+- [`../PERFORMANCE.md`](../PERFORMANCE.md) and [`../COMPRESSION.md`](../COMPRESSION.md) — performance and storage-compression research.
+
+A TODO document may elaborate an implementation but must not silently redefine a decision recorded in those canonical files. When a decision changes, update the canonical document and the affected TODO documents in the same documentation pass. Keep prototype evidence, accepted decisions, proposals and unresolved gates explicitly distinguished.
+
+## Active design and implementation documents
+
+| Document | Scope | Current status |
+|---|---|---|
+| [`IMAGE-UPDATE-CHAIN.md`](IMAGE-UPDATE-CHAIN.md) | Factory GPT layout, A/B Host `/usr` and UKI cohort, first boot, seed lifecycle, sysupdate, boot health and rollback | Design baseline. Implementation and end-to-end acceptance remain open. |
+| [`LAYER2-4-IMPLEMENTATION-RESEARCH.md`](LAYER2-4-IMPLEMENTATION-RESEARCH.md) | Layer 2 Runtime, Layer 3 Portable Services, Layer 4 skills/plugins, artifact trust and update mapping | Architecture direction recorded; Runtime/Portable Service prototype and several execution/update choices remain open. |
+| [`OVOS-SEED-ENGINEERING.md`](OVOS-SEED-ENGINEERING.md) | Accepted `OVOS-SEED` destination and the unresolved secure acquisition/population path | Active engineering gate. Destination partition is selected; payload source and population mechanism are not. |
+| [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md) | Per-service hardening, Portable Service image trust, sysext/confext controls and acceptance tests | Design accepted; implementation and per-service validation remain open. |
+
+## Historical / superseded experiment
+
+| Document | Historical scope | Current treatment |
+|---|---|---|
+| [`ESP-SEED-CAPACITY-GATE.md`](ESP-SEED-CAPACITY-GATE.md) | Temporary staging of seed payloads on the 512 MiB ESP so first-boot repart could copy them into a newly created seed partition | Superseded. Do not run this capacity gate or implement ESP staging under the current architecture. Retained only to explain the rejected approach. |
+
+## Current invariants relevant to this directory
+
+1. The factory image contains the 512 MiB ESP, XBOOTLDR, the `OVOS-SEED` destination partition, populated `usr-A` and matching `usr-verity-A`. The initial signed UKI is on XBOOTLDR.
+2. Bootstrap payloads are **not** bundled into the factory image. The secure acquisition and population path for the already-created `OVOS-SEED` partition remains open. Authenticated network acquisition and verified recovery media are candidates, not accepted implementations.
+3. Do not move the seed payload into `/usr/share/factory`, ESP or XBOOTLDR. Do not revive the assembly-only factory-population or temporary ESP-staging proposals without an explicit architecture decision.
+4. First-boot `systemd-repart` creates `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, separate `/home` and other configured state partitions. First-boot setup creates `/var` as a Btrfs subvolume inside persistent root; `/var` is not a separate GPT partition or DDI.
+5. `systemd-sysupdate` is the selected seed installer, but it does not itself decide how the seed content is securely acquired or how an invalid `OVOS-SEED` partition is repaired.
+6. LUKS2 root and independent `/home` encryption are target policy only. Production implementation remains blocked pending unattended device-specific unlock, provisioning and recovery. Do not describe `/var` as currently encrypted or as a separate encrypted filesystem.
+
+## Maintenance rules
+
+- Put accepted project-wide decisions in `ARCHITECTURE.md`; track implementation evidence and blockers in `DEVELOPMENT.md` and `ROADMAP.md`.
+- Keep task-level design detail in the relevant TODO document and link back to the canonical documents.
+- Mark old proposals as superseded rather than leaving them alongside the current design as if both were available options.
+- Do not mark an item complete because a design or template exists. Require generated-image, runtime, negative-test and recovery evidence appropriate to the task.

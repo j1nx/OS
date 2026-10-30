@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Description=OpenVoiceOS volatile encrypted swap
+BindsTo=ovos-swap-cryptsetup.service
+After=ovos-swap-cryptsetup.service
+
+[Swap]
+What=/dev/mapper/ovos-swap
+
+[Install]
+WantedBy=swap.target

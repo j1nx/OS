@@ -1,402 +1,88 @@
-# OpenVoiceOS Immutable OS
+<div align="center">
 
-> **OpenVoiceOS Immutable OS** is the operating-system layer for a privacy-first, appliance-style OpenVoiceOS deployment.
->
-> The target architecture is Buildroot + br2-external for authoritative target software production, mkosi/systemd-repart for image composition, EDK2/UEFI + systemd-boot + UKI for boot, systemd for service integration and isolation, and an immutable `/usr` with persistent state separated into `/var` and `/home`.
+# OpenVoiceOS OS
 
-**Status:** Development / implementation baseline — not yet production-complete  
-**Primary platform:** Raspberry Pi 4 / BCM2711, aarch64 / Cortex-A72  (Raspberry Pi5 and X86_64 next)
-**Userspace libc:** glibc  
-**Kernel baseline:** Raspberry Pi `rpi-7.3.y`, Linux 7.3-rc7-era source. A `7.3.0-rc7-ovos-rt` PREEMPT_RT candidate has been clean-built and booted in QEMU; exact source/config/artifact provenance, physical RPi4 RT boot and performance acceptance remain open.  
-**Application architecture:** OVOS remains Python; low-level OS userspace may use Rust where justified  
-**Last reviewed:** 2026-10-21
+### An open, privacy-first operating system foundation for voice-enabled devices.
 
----
+[Website](https://www.openvoiceos.org) · [Documentation](https://openvoiceos.github.io/ovos-technical-manual/) · [Community](https://github.com/OpenVoiceOS) · [Blog](https://blog.openvoiceos.org/)
 
-## What this repository is
+</div>
 
-This repository builds the operating-system foundation around OpenVoiceOS. It is not a rewrite of OVOS itself.
+OpenVoiceOS OS is a purpose-built Linux operating-system project for running **[OpenVoiceOS](https://github.com/OpenVoiceOS/OpenVoiceOS)** on dedicated, voice-enabled hardware. It aims to provide a dependable, transparent and maintainable foundation for devices that put users in control of their voice technology and data.
 
-The architecture deliberately separates:
+This repository focuses on the **operating system**: how the device boots, how its software is built and composed, how services are isolated, and how the system can be updated and recovered. It does not replace the OpenVoiceOS voice-assistant framework.
 
-```text
-                    OVOS application layer
-                 Python / skills / orchestration
-                              |
-                    stable OVOS APIs
-                              |
-                 OVOS platform / capabilities
-                              |
-        +---------------------+----------------------+
-        |                                            |
-  hardware services                           system services
- udev / PipeWire / NM / BlueZ              D-Bus / systemd
-        |                                            |
-        +---------------------+----------------------+
-                              |
-                           Linux
-                              |
-               Raspberry Pi / ARM64 hardware
-```
-
-The project has progressed beyond a build-only scaffold: a generated image has been reported booting to a login prompt on physical Raspberry Pi 4 hardware and in the mkosi/QEMU workflow, with the Raspberry Pi `rpi-7.3.y` branch updated to the current RC7-era commit, as reported by the project. The exact source commit and running `uname -r` still need to be captured in the release evidence. This is a **successful prototype boot**, not production acceptance. Reproducible firmware/UKI handoff, final partition/DDI behaviour, `/var` machine-identity lifecycle, Runtime ABI, Portable Services, full Secure Boot/Verity validation and update/rollback still require explicit tests. The dated acceptance snapshot is maintained in [`ROADMAP.md`](ROADMAP.md).
+> **Project status:** Active development. This is an engineering project, not a production-ready distribution or a recommended end-user installation image. Features described as goals or design decisions may still be under implementation and validation.
 
 ---
 
-## Design goals
+## Why OpenVoiceOS OS?
 
-### Primary goals
+Voice-enabled devices should not require users to surrender control of their hardware, software or personal data. OpenVoiceOS is built around an open and modular voice platform; this OS project explores the dedicated Linux foundation needed to deploy that platform as a reliable appliance.
 
-- Immutable, appliance-style Linux base.
-- Small and deliberately owned production userspace.
-- One authoritative provider per capability.
-- Deterministic and reproducible build inputs.
-- Strong service isolation and least privilege through systemd.
-- Fast wake-word and audio responsiveness under contention.
-- Graceful degradation instead of global collapse under resource pressure.
-- Hardware abstraction based on stable logical roles rather than Linux enumeration numbers.
-- Atomic image/service updates with rollback capability.
-- A clear separation between build-time artifacts, immutable runtime code, configuration and persistent state.
+The project is guided by a few principles:
 
-The userspace research explicitly keeps OVOS application code and CPython optimisation on a separate track. The Rust strategy is for operating-system utilities and suitable low-level native components, not for replacing the OVOS Python architecture.
+- **Privacy and user control** — support local, self-hosted voice experiences and make data handling transparent.
+- **Open source by design** — build on inspectable components and reproducible, reviewable configuration.
+- **Immutable system foundation** — separate operating-system code from configuration and persistent device state.
+- **Modular services** — keep platform capabilities and OVOS application services independently manageable.
+- **Security and recoverability** — work toward verified boot, filesystem integrity, service isolation and reliable update/rollback paths.
+- **Embedded performance** — treat responsiveness, resource limits and graceful failure as first-class engineering concerns.
 
----
+These are architectural goals, not a claim that every capability is already production-complete.
 
-## Target architecture at a glance
+## What is being built?
 
-```text
-Raspberry Pi firmware
-        |
-        v
-     EDK2 UEFI
-        |
-        v
-   systemd-boot -> UKI -> Raspberry Pi Linux `rpi-7.3.y` (RC7-era source; PREEMPT_RT candidate booted in QEMU, physical/performance acceptance open)
-        |
-        v
-   systemd (PID 1)
-        |
-        +--> Layer 1: minimal immutable Host (`/usr`, no Python)
-        |      +--> systemd / udev / D-Bus / NetworkManager
-        |      +--> PipeWire / WirePlumber / BlueZ
-        |
-        +--> persistent state: `/var` + `/home`
+The current development target is a minimal, appliance-style Linux image for **Raspberry Pi 4 (BCM2711, 64-bit ARM)**. The architecture is intended to grow to additional hardware platforms after the current baseline is validated.
 
-Layer 2 — separate Buildroot Runtime root
-        +--> Python + standard library
-        +--> shared, ABI-pinned native dependencies
+At a high level, the system combines:
 
-Layer 3 — Portable Service extension images
-        +--> messagebus / core / listener / audio / GUI / PHAL
-
-Layer 4 — versioned skill/plugin/application artefacts (execution mode depends on trust and resource policy)
-
-Build pipeline:
-  Host:    Buildroot -> mkosi -> systemd-repart -> bootable Host image
-  Runtime: Buildroot (separate output root) -> Runtime base artifact
-  Service: Layer 3 extension -> layered with Runtime at activation
-
-Integrity: Secure Boot + signed UKI + Verity (as implemented/validated)
-Updates: systemd-sysupdate (integration and rollback still to be proven)
-```
-
-The implementation target is a separately built Layer 2 Runtime used as the base of Layer 3 Portable Service extension images. Layer 1 currently contains no Python. The accepted distributed artifact format is raw EROFS + Verity. A host `systemd-sysext` is a different mechanism and does not automatically supply dependencies inside the Portable Service root. First boot should use systemd-sysupdate to seed images into the correct `/var/lib` locations once `/var` is ready; a local seed source requires a separately verified signature/manifest. The exact image policy, ABI, activation and update/rollback contract still require validation. Layer 4 is a distribution class for skills/plugins, not automatic isolation: the old Docker repo is migration evidence only, not a source of truth.
-
----
-
-
-### Image and update lifecycle (2026-10-21)
-
-The architecture selects a dedicated `OVOS-SEED` GPT partition, separate from immutable `/usr` and the boot filesystems. The factory image built by mkosi contains the 512 MiB ESP, XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A`. The initial UKI is on XBOOTLDR; the ESP contains only the minimal firmware boot chain. First-boot `systemd-repart` reads the definitions from immutable `/usr/lib/repart.d` and creates `usr-B`, `usr-verity-B`, `/var`, `/home` and other configured state partitions. The seed payload is supplied to mkosi through an assembly-only source that must not leak into Host `/usr` or unrelated partitions. The seed is the permanent read-only store, never `/usr/share/factory` or permanent ESP/XBOOTLDR content. `CopyFiles=` does not refresh an existing partition, so invalid-seed recovery needs a separate path. See [`IMAGE-UPDATE-CHAIN.md`](IMAGE-UPDATE-CHAIN.md) for the concrete design and validation gates.
-
-## Current implementation status
-
-The current repository already establishes a substantial foundation:
-
-| Area | Current status |
+| Building block | Role |
 |---|---|
-| Buildroot external tree | Implemented |
-| Raspberry Pi 4 / aarch64 | Implemented |
-| glibc target | Implemented |
-| systemd target | Implemented |
-| Layer 1 Host excludes Python | Present in current host base image |
-| Independent Layer 2 Buildroot defconfig/output root | Not yet implemented / validated |
-| Runtime package/filesystem/ABI manifests | Missing |
-| Layer 3 Portable Service extension images | Missing |
-| Layer 2/3 production artifact format | Decision accepted 2026-10-20: raw EROFS + Verity; implementation / image-policy validation missing |
-| First-boot seed installation | `systemd-sysupdate` accepted as installer; concrete proposal separates ESP, XBOOTLDR and read-only `OVOS-SEED`; partition sizing, signature verifier and factory-reset behavior remain unvalidated |
-| Layer 4 skill/plugin distribution and execution model | Design direction: versioned artifacts; in-process trust vs separate-process Portable Services must be validated |
-| EROFS / EFI / related kernel capabilities | Implemented / partial depending on path |
-| Host-side mkosi integration | Implemented |
-| Buildroot post-build / post-image handoff | Implemented |
-| Initial GPT / EROFS / Verity layout | Partial; complete layout, verity validation and DDI behaviour remain unaccepted |
-| sysupdate definitions | Existing definitions partial; candidate Host/seed/component templates documented in `IMAGE-UPDATE-CHAIN.md` and its example bundle, not yet validated on the generated GPT image |
-| Secure Boot / Verity hooks | Partial |
-| Source-built RPi4 EDK2 | Implemented |
-| UEFI -> bootloader -> UKI -> Linux -> systemd | Prototype boot to login observed on physical RPi4 and QEMU; production/reproducibility acceptance remains open |
-| `/var` DDI | Btrfs partition is part of the image layout; active repart/mount details and machine-ID lifecycle still require acceptance |
-| `/home` DDI | Btrfs partition is part of the image layout; active repart/mount details still require acceptance |
-| initrd -> host `machine-id` contract | Unresolved blocker |
-| Concrete OVOS Runtime artifact | Missing / research |
-| Portable Service images | Missing |
-| Buildroot -> service Runtime ABI proof | Missing |
-| Demonstrated A/B update model | Design draft in `IMAGE-UPDATE-CHAIN.md`; actual `/usr`/Verity slot pairing, XBOOTLDR UKI boot counting, health-gated blessing and rollback remain untested |
-| Fully validated Secure Boot trust chain | Not yet accepted end-to-end |
-| Encrypted persistent-data provisioning | Policy agreed; implementation and per-device unlock method open |
-| Swap compression / disk-write reduction | zswap-first direction selected; kernel config, encrypted backing swap and measured cap remain open |
-| Artifact compression (AD-21) | Research in progress; compare reported `/usr` Zstandard baseline against EROFS alternatives and separately benchmark Btrfs `/`, `/var`, `/home` with runtime write/read and CPU measurements; see [`COMPRESSION.md`](COMPRESSION.md) |
-| Artifact compression (EROFS / initrd / archives) | Research; reproduce reported `/usr` Zstandard baseline, then compare uncompressed EROFS, LZ4/LZ4HC and explicit Zstandard levels; initrd and archive choices need separate measurements; see [`COMPRESSION.md`](COMPRESSION.md) |
-| Writable Btrfs compression (`/`, `/var`, `/home`) | Research; compare no compression, LZO and low-level Zstandard independently per partition; distinguish mkfs-time image population from runtime mount options and measure write latency/CPU on RPi4; see [`COMPRESSION.md`](COMPRESSION.md) |
-| PREEMPT_RT / resource management | RT candidate `7.3.0-rc7-ovos-rt` clean-built and booted in QEMU; exact config/artifact provenance, physical RPi4, driver/audio, resource-policy and latency acceptance remain open |
-| Machine-profile audio activation | System-wide `audio` and `chat-only` profiles smoke-tested in separate QEMU builds; missing-profile regression through system-level activation and physical audio remain open |
+| **Buildroot** | Authoritative production of target userspace and platform components |
+| **mkosi & systemd-repart** | Image composition and GPT partition layout |
+| **EDK2, systemd-boot & UKI** | UEFI boot flow and unified kernel images |
+| **systemd** | Service lifecycle, device integration and resource/security controls |
+| **Linux** | Kernel and hardware support |
+| **OpenVoiceOS** | Voice-assistant services, skills and user-facing capabilities |
 
----
+The longer-term design uses an immutable `/usr`, persistent Btrfs state, verified boot and image integrity, and independently managed runtime/service artifacts. The exact update, recovery, encryption and isolation mechanisms are being implemented and tested incrementally.
 
-## Build pipeline
+## Current status
 
-Build ownership is intentionally split:
+A generated development image has booted on Raspberry Pi 4 hardware and in QEMU. This is an important prototype milestone, but it is not equivalent to a production release. The project is still validating the complete boot and trust chain, first-boot storage lifecycle, runtime packaging, service isolation, update/rollback and hardware behaviour.
 
-```text
-Buildroot source tree + br2-external
-    |
-    +-- Host defconfig + Host output root
-    |       +-- kernel / DTBs / firmware handoff
-    |       +-- systemd / platform services
-    |       +-- minimal Host rootfs (no Python)
-    |                    |
-    |                    v
-    |                  mkosi
-    |                    +-- GPT / systemd-repart
-    |                    +-- initrd / UKI integration
-    |                    +-- Verity / signatures / sysupdate metadata
-    |                    v
-    |              signed immutable Host image
-    |
-    +-- Runtime defconfig + distinct Runtime output root
-            +-- Python / shared native dependencies
-            +-- Runtime-specific post-build + manifests
-            +-- independent Runtime artifact for Portable Service base
-                                      |
-                                      v
-                           Layer 3 service extension images
-```
+For the evidence-based implementation status and remaining blockers, see the [development overview](DEVELOPMENT.md) and [roadmap](ROADMAP.md).
 
-Buildroot must remain authoritative for target software production. mkosi must consume the Host artifacts rather than independently rebuilding the target userspace. Host and Runtime use the same Buildroot source and `br2-external` tree but must have separate configurations and output roots. If the existing Host output root is `<repo>/output/`, an example Runtime root is the sibling `<repo>/output-runtime/`; `O=` must name that root, not `<repo>/output/host` (which is an internal Buildroot directory), nor the existing Host output root. Runtime build integration must not automatically reuse host-only post-build assumptions.
+## Documentation
 
----
-
-## Production userspace policy
-
-The project follows a capability ownership model rather than package maximalism:
-
-| Capability | Intended owner |
+| Document | What it covers |
 |---|---|
-| PID 1 / service supervision | systemd |
-| Device management | systemd-udev |
-| Logging | systemd-journald |
-| Timers | systemd timers |
-| Runtime user/group creation | systemd-sysusers + Buildroot users table |
-| Physical network interfaces / Wi-Fi | NetworkManager |
-| OVOS-owned internal virtual links | systemd-networkd; restricted to the internal virtual-network domain |
-| Wi-Fi authentication | selected NM backend |
-| Bluetooth | BlueZ |
-| Audio graph / policy | PipeWire + WirePlumber |
-| Kernel module management | kmod |
-| Core POSIX/GNU-style utilities | uutils where compatible |
-| Remaining low-level utilities | selected util-linux / procps-ng |
-| System IPC | D-Bus |
-| OVOS application IPC | OVOS messagebus |
-| Image construction | Buildroot + mkosi |
-| GPT / partition layout | systemd-repart |
-| Boot artifact | UKI |
-| Updates | systemd-sysupdate |
-| Optional immutable `/usr` additions | systemd-sysext |
-| Configuration extensions | systemd-confext where appropriate |
+| [Development & technical overview](DEVELOPMENT.md) | Detailed project status, build pipeline, target architecture and implementation notes |
+| [Architecture](ARCHITECTURE.md) | System layers, component boundaries and architectural decisions |
+| [Roadmap](ROADMAP.md) | Milestones, evidence, open work and decision register |
+| [Security](SECURITY.md) | Threat model, trust boundaries and security requirements |
+| [Encryption](ENCRYPTION.md) | Data-at-rest policy, encrypted swap, provisioning and recovery |
+| [Performance](PERFORMANCE.md) | Scheduling, memory management and performance validation |
+| [Compression](COMPRESSION.md) | EROFS, Btrfs, initrd and artifact-compression research |
+| [Implementation notes and TODO index](TODO/README.md) | Active research, implementation design documents and superseded experiments |
+| [Image update chain](TODO/IMAGE-UPDATE-CHAIN.md) | GPT layout, seed lifecycle, systemd-sysupdate and A/B update design |
 
-### Network ownership domains
+## Getting involved
 
-NetworkManager owns physical network interfaces and the physical-network configuration used by OVOS components. `systemd-networkd` is reserved for OVOS-created internal virtual interfaces (for example, links/bridges used by portable workloads). The two managers must never configure the same link. Use explicit RFC1918 CIDR allocations: the current direction is to allocate the internal OVOS network from a non-overlapping slice of `172.16.0.0/12`; `192.168.0.0/16` is a possible physical-site convention, not a safe universal assumption. Final subnets and collision handling remain open implementation work.
+OpenVoiceOS is a community-driven open-source project. There are many ways to take part, from software development and testing to documentation, translation and community support. Start with the [OpenVoiceOS contribution guide](https://www.openvoiceos.org/contribution) to learn how to help across the wider project.
 
-BusyBox is intended to be removed from the production image only after its dependencies and scripts have been audited and the alternatives have passed compatibility tests.
+For this repository, please read the [development overview](DEVELOPMENT.md) before attempting a build or proposing architectural changes. The project is evolving quickly, and the documented implementation status and design constraints matter.
+
+- [OpenVoiceOS on GitHub](https://github.com/OpenVoiceOS)
+- [OpenVoiceOS project](https://www.openvoiceos.org)
+- [OpenVoiceOS Technical Manual](https://openvoiceos.github.io/ovos-technical-manual/)
+- [OpenVoiceOS Blog](https://blog.openvoiceos.org/)
 
 ---
 
-## Security model
+<div align="center">
 
-The security architecture is based on multiple layers. Persistent confidential data is intended to use per-device LUKS2 encryption; immutable software is protected separately with Secure Boot/UKI and dm-verity. The device-specific unlock method, recovery process and encrypted partition lifecycle are tracked in [`ENCRYPTION.md`](ENCRYPTION.md).
+**Open infrastructure for voice AI. Built in the open.**
 
-```text
-Secure Boot / signed UKI
-        |
-        v
-verified immutable OS image
-        |
-        v
-systemd service isolation
-        |
-        v
-capability / device / filesystem / network restrictions
-        |
-        v
-cgroup resource containment + watchdog + recovery
-        |
-        v
-OVOS service process
-        |
-        v
-in-process plugins / skills (trusted code boundary today)
-```
-
-Important: systemd hardening does **not** isolate Python plugins loaded into the same process. `ovos-core` and PHAL therefore remain process-level trust boundaries until an explicit plugin process-isolation architecture is introduced.
-
-The ordinary-service baseline is intended to include `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes` for services without raw hardware access, kernel/clock/hostname protection, `RestrictSUIDSGID=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `UMask=0077`, `ProtectProc=invisible` and `SystemCallArchitectures=native`, with identity, device and network exposure defined per service. Approved audio/RT services receive only measured exceptions. The supplied systemd-hardening checklist and the staged treatment of MDWE, syscall filters, BPF network controls and AppArmor are detailed in [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md).
-
-`MemoryDenyWriteExecute=yes` is intentionally **not** a universal first-stage setting because the current Python/native/media workload may depend on executable writable mappings. It belongs in a staged, per-service compatibility programme. Likewise, `SystemCallFilter=@system-service` is a documented test candidate rather than an unchecked global default; avoid broad `@mount`/`@privileged` allow-list additions. Syscall denials should be diagnosable in a controlled profile without requiring auditd in the production image.
-
----
-
-## Performance model
-
-The performance target is not “make everything real-time”. The intended scheduling model is:
-
-```text
-HARD / LOW-LATENCY
-    audio ingress
-    wake-word path
-    selected native low-level threads
-
-SOFT REAL-TIME / INTERACTIVE
-    message dispatch
-    STT startup
-    intent handling
-    TTS startup
-    GUI interaction
-
-THROUGHPUT
-    LLM inference
-    embeddings
-    indexing
-    large transforms
-
-BACKGROUND
-    downloads
-    maintenance
-    cache rebuilding
-    housekeeping
-```
-
-The Raspberry Pi `rpi-7.3.y` RT candidate has been clean-built and booted in QEMU; the supplied runtime baseline reports `7.3.0-rc7-ovos-rt` / `#1 SMP PREEMPT_RT`. The uploaded merged Buildroot `.config` and RT runtime baseline do not currently provide a fully reconciled source-to-artifact provenance chain, so the exact effective config and image/UKI hashes still need to be matched. QEMU cgroup v2 and PSI files were observed, but this is not an RT latency benchmark or physical-RPi4 acceptance. System-wide PipeWire/WirePlumber service and machine-profile smoke tests also pass in QEMU; real capture/playback, Pulse protocol handshake, hardware driver behaviour, resource policy and RT performance acceptance remain open. See [`PERFORMANCE.md`](PERFORMANCE.md), [`ROADMAP.md`](ROADMAP.md), [`PIPEWIRE-SYSTEM-SERVICES-OVOS-2026-10-18.md`](PIPEWIRE-SYSTEM-SERVICES-OVOS-2026-10-18.md) and [`KERNEL-BOOT-DMESG.md`](KERNEL-BOOT-DMESG.md). The exact Raspberry Pi source commit must be recorded for each build.
-
-The dominant userspace optimisation strategy is:
-
-```text
-Cortex-A72-specific build
-+ O2 baseline
-+ selective ThinLTO
-+ selective PGO/BOLT
-+ minimal userspace
-+ efficient I/O
-+ measured allocator choice
-+ service isolation
-```
-
-Memory-pressure policy follows the same evidence-first approach. The current direction is zswap as a bounded, percentage-sized compressed tier in front of a disk-backed fallback; zram is not added as a competing default tier. The provisional pool cap and pressure-aware shrinker must be validated against actual RPi4 workloads, audio/wake latency, PSI/OOM recovery and storage writes. Production must not expose plaintext memory pages through backing swap; see [`ENCRYPTION.md`](ENCRYPTION.md) and [`PERFORMANCE.md`](PERFORMANCE.md).
-
----
-
-## Hardware abstraction
-
-Applications must consume stable capabilities, not `/dev/snd/card0`, `/dev/video0`, GPIO numbers or ALSA enumeration order.
-
-The target flow is:
-
-```text
-physical device
-    -> Linux device
-    -> hardware profile
-    -> platform role
-    -> OVOS capability
-```
-
-Example logical roles include:
-
-```text
-ovos.audio.input.primary
-ovos.audio.input.wakeword
-ovos.audio.output.primary
-ovos.audio.output.notification
-ovos.bluetooth.audio
-ovos.camera.primary
-ovos.display.primary
-```
-
-Hardware profile selection should be based on durable evidence such as board identity, device-tree compatible strings, PCI/USB IDs and explicit deployment profile identifiers — never merely on device enumeration order.
-
----
-
-## Repository documentation
-
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — target architecture and interface contracts.
-- [`SECURITY.md`](SECURITY.md) — secuity architecture, threat model, service profiles and release gates.
-- [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md) — hardening contract and acceptance tests for Portable Services, sysext and confext.
-- [`PERFORMANCE.md`](PERFORMANCE.md) — performance model, compiler/runtime strategy, RT resource management and benchmarks.
-- [`ROADMAP.md`](ROADMAP.md) — implementation roadmap, evidence snapshot and decision register.
-- [`ENCRYPTION.md`](ENCRYPTION.md) — data-at-rest encryption, provisioning, recovery and mkosi/repart integration issue.
-- [`IMAGE-UPDATE-CHAIN.md`](IMAGE-UPDATE-CHAIN.md) — proposed GPT partition layout, ESP/XBOOTLDR/OVOS-SEED roles, sysupdate transfer templates, first boot, boot health and rollback.
-- [`PIPEWIRE-SYSTEM-SERVICES-OVOS-2026-10-18.md`](PIPEWIRE-SYSTEM-SERVICES-OVOS-2026-10-18.md) — system-wide audio service implementation and acceptance gates.
-
-The supplemental `OVOS-*` research documents were reviewed as source material. Their durable conclusions and open questions are consolidated here; older source documents retain their original dates and are not treated as live status reports. Keep them as historical evidence outside the canonical repository issue set unless a separate research archive is deliberately added.
-
----
-
-## Known architectural blockers
-
-### `/var` + `machine-id`
-
-This is the most important current architecture-level blocker. systemd's `/var` discovery intentionally ties the partition identity to the installation machine ID. The current architecture therefore must solve the initrd -> host identity lifecycle rather than weakening the identity check as a shortcut.
-
-### Image/update chain
-
-A concrete proposal now exists for the Host `usr` + Verity + UKI release cohort, seed-image placement, local-source verification, and boot-count rollback. It is not yet proven in a generated image. In the recommended layout, the ESP remains dedicated to Pi firmware/EDK2/systemd-boot, XBOOTLDR carries versioned UKIs under `/EFI/Linux`, and a separate read-only `OVOS-SEED` partition carries only the minimum public bootstrap artifacts. Installed Runtime/service/extension images live in encrypted `/var/lib` paths. See [`IMAGE-UPDATE-CHAIN.md`](IMAGE-UPDATE-CHAIN.md).
-
-### Boot chain
-
-A prototype image has reached a system login on physical RPi4 hardware and in QEMU. The complete reproducible boot-artifact contract and production trust-chain acceptance remain open:
-
-```text
-Pi firmware -> EDK2 -> systemd-boot -> UKI -> Linux -> systemd
-```
-
-### Runtime / ABI
-
-Layer 2 is the intended shared Runtime for Layer 3 Portable Service extension images. The current Host base image contains no Python. The Runtime must be built as a separate Buildroot product with its own defconfig and output root (for example, `<repo>/output-runtime/` alongside the existing Host output root), then exported and validated independently. No final Runtime artifact or package/filesystem/ABI manifests exist yet. Systemd attachment/metadata behaviour, final artifact representation, compatibility checks and independent update/rollback still require implementation and testing.
-
-### Trust, encryption and supply chain
-
-Secure Boot and Verity are architectural requirements, but the end-to-end trust chain, signing-key lifecycle, anti-rollback policy, provenance/attestation and release-key recovery process still need acceptance tests. Data-at-rest encryption is now an accepted policy direction; per-device unlock provisioning, encrypted partition lifecycle, recovery and compatibility with the custom EDK2/UEFI/UKI boot path remain open. See [`SECURITY.md`](SECURITY.md) and [`ENCRYPTION.md`](ENCRYPTION.md).
-
-### systemd service and extension hardening
-
-Portable Service sandboxing must be validated per service; the `trusted` profile is not a production default. `sysext` merges trusted code into the host namespace and `confext` changes effective host configuration, so neither is a process-isolation boundary. Production activation must reject unapproved/integrity-failing images, validate provenance and compatibility, and fail CI on unexpected file overlaps. See [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md); implementation remains part of the M6/security acceptance work.
-
----
-
-## Research-source status and historical material
-
-The September 2026 v3.3 GAP/research baselines and associated userspace, hardware-abstraction, package-minimisation, security-profile and PREEMPT_RT plans were reviewed as historical supporting research on 2026-10-20. Their durable contracts are merged into `ARCHITECTURE.md`, `ROADMAP.md`, `SECURITY.md` and `PERFORMANCE.md`; snapshots that describe earlier gaps must not override the newer status table. In particular, earlier ideas that left Runtime representation open or called confext “Layer 4” are superseded by the decisions recorded in the current architecture and the Layer 2–4 research note.
-
-## Project status terminology
-
-Use the following vocabulary consistently in issues, commits and architecture decisions:
-
-| Status | Meaning |
-|---|---|
-| DONE | Present and consistent with the target architecture |
-| PARTIAL | Implemented, but incomplete or unproven |
-| GAP | Required but not implemented |
-| BLOCKER | Prevents the next architecture milestone |
-| RESEARCH | Requires an experiment before a decision |
-| DEFERRED | Intentionally postponed |
-| CONFLICT | Current implementation contradicts an established decision |
-
----
+</div>

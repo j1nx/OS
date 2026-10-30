@@ -1,11 +1,11 @@
 # OpenVoiceOS Immutable OS — concrete image, first-boot and update chain
 
 **Document type:** Architecture / implementation design proposal for a GitHub issue  
-**Status:** DESIGN BASELINE — GPT/BOOT roles and OVOS-SEED destination selected on 2026-10-21; seed payload sizing, build-only source wiring and implementation acceptance remain open  
-**Reviewed:** 2026-10-21  
+**Status:** DESIGN BASELINE — GPT/BOOT roles and OVOS-SEED destination selected on 2026-10-21; seed acquisition/population path and implementation acceptance remain open  
+**Reviewed:** 2026-10-30  
 **Primary target:** Raspberry Pi 4 / BCM2711, aarch64 / Cortex-A72  
 **Build chain:** Buildroot + br2-external → mkosi/systemd-repart → EROFS + dm-verity → signed UKI → EDK2/UEFI → systemd  
-**Related documents:** README.md, ARCHITECTURE.md, ROADMAP.md, SECURITY.md, ENCRYPTION.md, LAYER2-4-IMPLEMENTATION-RESEARCH.md
+**Related documents:** README.md (project overview), DEVELOPMENT.md (technical implementation status), ARCHITECTURE.md, ROADMAP.md, SECURITY.md, ENCRYPTION.md, LAYER2-4-IMPLEMENTATION-RESEARCH.md
 
 ---
 
@@ -19,8 +19,8 @@ This design turns the accepted architecture decisions into an implementable firs
 - The UKI that is booted carries the `usrhash=` matching the `/usr` slot for that release. The precise `mount.usr=dissect` and `usrhash=` behaviour with two discoverable `usr` partitions is a required systemd-262 prototype gate.
 - The existing ESP remains 512 MiB and is retained for Raspberry Pi firmware/EDK2 and systemd-boot. XBOOTLDR is accepted as the final `$BOOT` location for versioned UKIs.
 - mkosi creates XBOOTLDR and places the bootstrap/initial UKI there in the factory image. The ESP contains only the minimal firmware/EFI boot chain; no temporary ESP UKI is needed merely to bridge a missing XBOOTLDR.
-- Large seed artefacts must never be included in immutable `/usr/share/factory` or retained on ESP/XBOOTLDR as their permanent store. `OVOS-SEED` is the accepted destination and should be mounted read-only. `OVOS-SEED` is created and populated by mkosi in the factory image, from a build-only/assembly-only source that must not leak into Host `/usr` or unrelated partitions. XBOOTLDR is also created by mkosi and holds the initial signed UKI; there is no temporary ESP UKI or XBOOTLDR migration step. First-boot `systemd-repart` creates `usr-B`, `usr-verity-B`, `/var`, `/home` and other configured state partitions. The ESP-capacity staging experiment is historical only and is not part of the selected design. `CopyFiles=` does not repopulate an existing partition, so both variants still need an explicit recovery/replacement path for an invalid seed. Signed network/recovery acquisition is a further alternative but changes the offline-first-boot guarantee. No variant may place the permanent artefacts in `/usr/share/factory` or retain them permanently on ESP/XBOOTLDR.
-- `systemd-sysupdate` installs Portable Service images into `/var/lib/portables/` and stores versioned sysext/confext images under private managed directories in encrypted `/var`. The default host extension discovery directories `/var/lib/extensions/` and `/var/lib/confexts/` should expose only the selected active image for each extension, not every retained version.
+- Large seed artefacts must not be bundled into the factory image, copied into immutable `/usr/share/factory`, or retained on ESP/XBOOTLDR. The `OVOS-SEED` GPT partition is part of the factory-image layout and is intended to be mounted read-only when it has been populated and validated. The bootstrap artifact payload is deliberately not included in the factory image; its approved acquisition/population path, signed-manifest verification, retry and recovery remain open. Do not assume `CopyFiles=` can repopulate an already-existing `OVOS-SEED` partition. XBOOTLDR is created by mkosi and holds the initial signed UKI; there is no temporary ESP UKI or XBOOTLDR migration step. First-boot `systemd-repart` creates `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, separate `/home` and other configured GPT state partitions. First-boot setup creates `/var` as a Btrfs subvolume inside root; `/var` is not a separate GPT partition. The seed content source must be resolved without moving payloads into immutable `/usr`, `/usr/share/factory`, ESP or XBOOTLDR.
+- `systemd-sysupdate` is intended to install Portable Service images under `/var/lib/portables/` and store versioned sysext/confext images under private managed directories below `/var/lib/`. These paths are part of the persistent root filesystem, together with `/etc` and the `/var` subvolume. They are not protected by production root encryption until the unattended unlock/recovery gate passes. The default host extension discovery directories `/var/lib/extensions/` and `/var/lib/confexts/` should expose only the selected active image for each extension, not every retained version.
 - Online Host updates use remote URL sources and signed `SHA256SUMS` verification. Local seed sources require a separate signed-manifest and digest verification step because `Verify=` does not authenticate local regular-file/directory sources.
 - Runtime, Portable Service and host-addon files can be downloaded/installed independently later, but activating a new compatible combination is a separate transaction owned by an OVOS update coordinator. Because these resources have independent version namespaces, place them in separate `systemd-sysupdate` components; do not combine differently versioned Runtime/core/messagebus transfers in the default common-version Host target.
 
@@ -35,18 +35,18 @@ This remains a proposal until the partition layout and transfer definitions are 
 5. UAPI.1 requires ESP and XBOOTLDR on the same disk, requires them to use the same filesystem type, and requires a filesystem readable by the UEFI boot path (normally VFAT). XBOOTLDR is therefore not the best home for large optional artefacts or files which may exceed FAT32's per-file size limit.
 6. systemd-boot boot counting is encoded in UKI/entry filenames. It falls back only after another boot attempt occurs; a failed health check must not be blessed as good, and an independent watchdog or controlled reboot path is needed if a failed boot stays running or hangs.
 7. `systemd-sysupdate` does not prove that an OVOS service is healthy. Resource installation, activation, health validation and rollback must remain separate steps.
-8. The current machine-ID → `/var` DDI identity issue remains a blocker. Seeding must fail closed if the intended `/var` is missing, foreign, not unlocked or not validated.
+8. `/var` is a Btrfs subvolume on persistent root, not a separate machine-ID-derived GPT DDI. First-boot machine-ID creation/persistence, root/subvolume setup and repart idempotence remain acceptance gates. Seeding must fail closed if root storage is absent or invalid, the expected `/var` subvolume is missing, or machine-ID and first-boot validation have not passed.
 
 ### 2.1 Initial-image versus first-boot repart definitions
 
 Use two deliberately different definition sets:
 
-- **Build-time `mkosi.repart/`:** defines and populates ESP (512 MiB), XBOOTLDR, `OVOS-SEED`, `usr-A` and matching `usr-verity-A`. The assembly-only seed source must not become part of final Host `/usr` or any unrelated partition payload. It must not pre-create the B slots, `/var` or `/home`.
-- **Runtime `/usr/lib/repart.d/`:** contains the complete ordered partition contract. Definitions match the already present ESP, XBOOTLDR, `OVOS-SEED`, `usr-A` and `usr-verity-A`; missing definitions create `usr-B`, `usr-verity-B`, `/var`, `/home` and other configured state partitions on first boot. Do not install the historical first-boot seed variant in the production build.
+- **Build-time `mkosi.repart/`:** defines the factory-image ESP (512 MiB), XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A`. The seed-source contract is a separate lifecycle concern and must not leak public bootstrap payloads into final Host `/usr` or unrelated partition payloads. It must not pre-create the B slots, the persistent root partition or `/home`.
+- **Runtime `/usr/lib/repart.d/`:** contains the complete ordered partition contract. Definitions match the already-present factory-image partitions; missing definitions create `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, `/home` and other configured GPT state partitions on first boot. First-boot setup creates `/var` as a Btrfs subvolume inside root. Do not install the historical first-boot seed variant in the production build.
 
 This distinction is essential because systemd-repart matches definitions to existing partitions by GPT type and filename order, then creates unmatched definitions. It is incremental and does not delete, move or shrink existing partitions. See [systemd-repart](https://www.freedesktop.org/software/systemd/man/latest/systemd-repart.html) and [repart.d](https://freedesktop.org/software/systemd/man/latest/repart.d.html). Validate the installed systemd version and the current booted image before applying a changed file-order scheme.
 
-The selected design creates/populates `OVOS-SEED` and XBOOTLDR in the factory image. The initial UKI is placed on XBOOTLDR. The first-boot repart set creates B slots and configured state partitions only. The real Buildroot/mkosi staging contract must prove the assembly-only seed source cannot leak into `/usr` or another partition. The `firstboot-created-seed` directory is historical and not selected. In that variant, source paths resolve relative to `/sysroot`, and `CopyFiles=` only populates a filesystem when the partition is newly created — it does not refresh a partition that already exists. Upstream states that filesystem-copy initialization occurs before the new partition is registered in the partition table. Fault-inject power-loss and retry behaviour on the exact systemd build. A corrupt/obsolete existing seed needs explicit recovery/replacement. The alternate ESP path must prove source mount path, cleanup ordering, actual namespace and FAT capacity against the existing 512 MiB ESP; use the capacity-gate worksheet before selecting it.
+The selected design creates ESP, XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A` in the factory image. The initial signed UKI is placed on XBOOTLDR. The first-boot repart set creates B slots, the persistent root Btrfs partition, separate `/home` and other configured state partitions; first-boot setup creates `/var` as a Btrfs subvolume inside root. Bootstrap artifacts are not bundled into the factory image, and the approved way to acquire and populate the existing `OVOS-SEED` partition remains open. `CopyFiles=` only populates a filesystem when that partition is newly created; it does not refresh a partition that already exists. Do not retain the historical first-boot seed/ESP-staging variants as active design choices unless the project explicitly reopens them. An invalid or partially populated seed needs explicit signature verification, retry and recovery/replacement behavior.
 
 ## 3. Proposed GPT partition architecture
 
@@ -54,59 +54,58 @@ The selected design creates/populates `OVOS-SEED` and XBOOTLDR in the factory im
 
 | Partition | Type / filesystem | Mount point | Lifecycle and purpose | Content policy |
 |---|---|---|---|---|
-| ESP | GPT ESP type; VFAT; **512 MiB current size** | `/efi` when XBOOTLDR exists | Exists in the factory image. Carries Raspberry Pi firmware, `config.txt`, EDK2 handoff files and systemd-boot. Holds the bootstrap UKI only during the transition to XBOOTLDR. | Readable before `/var` unlock; no secrets; steady-state contains the minimum firmware/EFI chain, not the rolling UKIs |
+| ESP | GPT ESP type; VFAT; **512 MiB current size** | `/efi` when XBOOTLDR exists | Exists in the factory image. Carries Raspberry Pi firmware, `config.txt`, EDK2 handoff files and systemd-boot. The selected design has no temporary ESP-to-XBOOTLDR UKI migration step. | Readable before data unlock; no secrets; contains the minimum firmware/EFI chain, not the rolling UKIs |
 | XBOOTLDR | GPT XBOOTLDR type; same filesystem type as ESP, normally VFAT | `/boot` | Created by mkosi in the factory image. The initial signed UKI is stored here; future UKIs use boot counting here. | Boot-critical only; no seed, skill or model payloads |
-| `OVOS-SEED` | `linux-generic` GPT type for the prototype; ext4 | Explicit read-only mount at `/run/ovos-seed` | Permanent store for public mandatory bootstrap artefacts. Engineering recommendation: populate it during factory assembly as the one partition-lifecycle exception; not yet accepted. If strict first-boot creation is retained, temporarily stage the bundle on ESP and mount it at `/sysroot/boot-seed-source` for `CopyFiles=` after passing the 512 MiB capacity gate. | Only mandatory bootstrap artefacts and signed manifest; no credentials, private data or device keys |
-| Host `/` | Current boot/root topology must be taken from the working development image; if the partition is absent from the factory image it is a first-boot `systemd-repart` output | `/` if a dedicated root partition is part of the chosen runtime model | Do not silently invent a root partition; first record the actual initial GPT and initrd/sysroot topology. No source path for OVOS-SEED should be inferred from `/`. | Keep distinct from immutable `/usr`; any seed staging source must be proven and must be safe to remove only after seed verification |
+| `OVOS-SEED` | `linux-generic` GPT type for the prototype; ext4 | Intended read-only mount at `/run/ovos-seed` after content validation | The partition is created in the factory image. Bootstrap artifacts are not bundled into that image; how the partition is securely populated remains open. It must not be populated by assuming `CopyFiles=` refreshes an existing filesystem. | Public bootstrap artifacts plus signed manifest only after an approved acquisition/population path; no credentials, private data or device keys |
 | `usr-A` | Architecture-specific `usr` GPT type; EROFS | `/usr` (active release) | Populated EROFS partition supplied in the factory image. | Read-only and Verity-protected |
 | `usr-verity-A` | AArch64 `usr-verity` GPT type; Verity hash data | Managed by systemd Verity setup | Matching Verity artefact supplied with `usr-A`. | Must match the `usrhash=` embedded in the signed bootstrap UKI |
 | `usr-B` | Architecture-specific `usr` GPT type; `Format=empty` / label `_empty` | Not mounted until populated | Created by first-boot `systemd-repart`; later becomes the inactive sysupdate target. | Fixed capacity equal to A; no content until a complete update is written |
 | `usr-verity-B` | AArch64 `usr-verity` GPT type; label `_empty` | Not mounted until populated | Created by first-boot `systemd-repart`; matching update target for `usr-B`. | Fixed capacity sized from the Verity format; no content until a complete update is written |
-| `/var` | `var` GPT type; Btrfs on an encrypted device-mapper volume | `/var` | Created/provisioned on first boot under the current machine-ID/DDI lifecycle; unlock mechanism remains an M4/M13 gate. | Runtime/service images, mutable state and seed-completion metadata after unlock |
-| `/home` | `home` GPT type; Btrfs on an encrypted volume | `/home` | Created/provisioned according to current M13 and repart policy. | User state, not bootstrap artefacts |
+| Persistent root `/` | Root GPT type; Btrfs; target LUKS2 boundary remains **blocked/deferred** pending unattended unlock/recovery | `/` | Created/provisioned on first boot by `systemd-repart`; contains `/etc` and a `/var` Btrfs subvolume. No separate `Type=var` GPT partition is part of the selected topology. | Persistent OS state and `/var/lib` Runtime/service images once the lifecycle is accepted; not production-encrypted yet |
+| `/var` | Btrfs subvolume within persistent root | `/var` | Created as part of first-boot root setup; not a separate partition or device-mapper volume. Machine-ID work is first-boot `/etc/machine-id` creation/persistence and initrd/host/repart idempotence, not `/var` DDI discovery. | Mutable state, installed image paths and seed-completion metadata; protected by root LUKS2 only in the deferred future design |
+| `/home` | `home` GPT type; separate Btrfs filesystem; target independent LUKS2 boundary remains **blocked/deferred** | `/home` | Created/provisioned on first boot according to the repart policy. | User state; production encryption waits for the unattended unlock/recovery gate |
 | Swap / other persistent partitions | As defined by the current `repart.d` and zswap/encrypted-swap policy | As appropriate | Created on first boot where configured. | No plaintext persistent swap in production |
 | Optional `usr-verity-sig-A/B` | AArch64 `usr-verity-sig` GPT type | Managed by Verity/image-policy support | Create matching slots only if the final trust policy requires separate root-hash signature partitions. | Do not emit or update unused signature artefacts |
 
-**Sizing policy:** the current 512 MiB ESP size is retained as the accepted baseline. The steady-state ESP contains the Raspberry Pi firmware/EDK2 handoff and systemd-boot, not the rolling UKI set; the initial factory image temporarily also contains the bootstrap UKI. XBOOTLDR is sized from measured UKI size × retained A/B/recovery versions, loader data and headroom. `OVOS-SEED` is sized from mandatory bootstrap DDI images, signed manifest, filesystem overhead and growth headroom. For the factory-populated recommendation, size `OVOS-SEED` directly from the compressed bootstrap bundle, filesystem overhead and growth reserve. If strict first-boot creation is retained instead, measure the temporary compressed bundle against the 512 MiB ESP free-space budget after firmware/EDK2/systemd-boot and the bootstrap UKI; see the capacity gate. Factory-populating seed is a single lifecycle exception and remains unaccepted until chosen explicitly. Do not seed optional language models, arbitrary skill catalogs or large downloadable datasets by default.
+**Sizing policy:** retain the accepted 512 MiB ESP baseline. The ESP contains the Raspberry Pi firmware/EDK2 handoff and minimal systemd-boot chain; the initial signed UKI is already on XBOOTLDR, so there is no temporary ESP UKI migration. Size XBOOTLDR from measured UKI size × retained A/B/recovery versions, loader data and headroom. `OVOS-SEED` is a dedicated partition created in the factory image, but bootstrap artifacts are not bundled into the factory image; its filesystem/capacity must support the subsequently approved content-acquisition/population path. Do not seed optional language models, arbitrary skill catalogs or large downloadable datasets by default.
 
-**Accepted development-image baseline (2026-10-21):** the factory image supplies the existing 512 MiB ESP and populated `usr-A`/`usr-verity-A`; initrd `systemd-repart` creates XBOOTLDR, `usr-B`/`usr-verity-B` and other configured partitions from immutable `/usr/lib/repart.d`. A dedicated `OVOS-SEED` destination is also selected. The source bytes for a first-boot-created seed must exist before repart runs. After auditing the upstream source contract, the engineering recommendation is to factory-populate `OVOS-SEED` from a separate assembly-only source as the one partition-lifecycle exception; this is a proposal, not yet accepted. If preserving first-boot creation for every extra partition remains the higher priority, use the temporary read-only ESP staging variant only after its actual capacity, source namespace and repart ordering are proven. Preserve the actual boot/root topology from the working development image.
+**Accepted development-image baseline:** the factory image supplies the 512 MiB ESP, XBOOTLDR, the `OVOS-SEED` partition, populated `usr-A` and matching `usr-verity-A`. The initial UKI is on XBOOTLDR. First-boot `systemd-repart` creates `usr-B`, `usr-verity-B`, persistent root Btrfs, separate `/home` and other configured state partitions from immutable `/usr/lib/repart.d`; first-boot setup creates `/var` as a Btrfs subvolume inside root. Bootstrap artifacts are deliberately not included in the factory image. The secure acquisition/population path for the existing `OVOS-SEED` partition remains a separate open implementation gate.
 
-The user-confirmed initial disk table is ESP (512 MiB), populated `usr-A` and matching `usr-verity-A`; the other configured partitions are created by first-boot repart. That lifecycle is straightforward for empty A/B slots and state partitions, but not for an offline seed that must already contain local artefacts. `CopyFiles=` can only populate a newly created partition from files physically accessible when repart runs. The initial image currently proves no such non-`/usr`, non-`/var` source. Engineering recommendation: prototype factory-populating `OVOS-SEED` from a separate assembly-only build input while keeping XBOOTLDR, B slots and the other partitions first-boot-created. Prove that the assembly-only input is excluded from `/usr` and every unrelated partition. If maintaining the strict first-boot-created rule is preferred instead, mount a temporary read-only ESP source under `/sysroot/boot-seed-source` and use `CopyFiles=/boot-seed-source/ovos-artifacts:/`; this alternative must fit beside the temporary bootstrap UKI and firmware chain within 512 MiB and pass source-mount tests. Signed network/recovery acquisition remains another alternative if local sourcing cannot be made safe. Do not enable either variant without testing its real source roots and repart order.
+The selected factory-image table includes ESP (512 MiB), XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A`; the persistent root Btrfs partition, separate `/home` and other configured state partitions are created on first boot. `/var` is then created as a Btrfs subvolume within root. Bootstrap artifact payloads are not included in the factory image; `OVOS-SEED` is an existing destination partition whose secure acquisition/population path remains open. `CopyFiles=` cannot refresh an existing partition, so do not use it as if it will fill an already-created seed filesystem. The selected design has no temporary ESP staging or ESP-to-XBOOTLDR UKI migration. Network/recovery acquisition or another separately approved source and write path must pass signature/digest, retry and recovery tests before seed installation is enabled.
 
-**Mandatory feasibility gate:** inspect the initial GPT and initrd namespace, then prove one source path for first-boot `CopyFiles=`. systemd-repart's `--root=` selects the root used for repart definitions, machine identity and `CopyFiles=` sources; `--copy-source=` overrides the source base for `CopyFiles=` only (upstream says added in v255). Do not assume `/.ovos-seed-staging` exists under `/sysroot`; do not assume initrd paths are read unless the real `systemd-repart.service` invocation is configured accordingly. The prototype must identify where bytes physically live, how repart reads them, and how temporary staging is cleaned up after successful seed verification. If no local source fits outside `/usr`, the trade-off must be made explicitly: (1) add the smallest feasible local seed staging payload to the bootstrap initrd/ESP, (2) prepopulate `OVOS-SEED` during offline image assembly, which changes the “all remaining partitions created first boot” rule for that one partition, or (3) acquire a signed seed from network/recovery media. Never hide a large seed payload in immutable `/usr` or pretend a source exists.
+**Mandatory feasibility gate:** design the approved content-acquisition and population path for the already-created `OVOS-SEED` partition. The selected policy explicitly excludes bootstrap artifact payloads from the factory image, so do not use an assembly-only factory source or temporary ESP staging unless the project separately reopens that decision. `systemd-repart --copy-source=` and `CopyFiles=` do not by themselves populate an existing partition. Identify the trusted source, how a signature and every digest are verified before installation, how content is written without using immutable `/usr`, `/usr/share/factory`, ESP or XBOOTLDR as permanent storage, how the seed is remounted read-only, and how partial writes, retry, corruption and factory reset are handled. Signed network acquisition and verified recovery media are candidate designs, not accepted implementations. Do not claim offline first-boot seed installation until a real content source exists and its entire trust/space/order path is tested.
 
 Do not let first-boot allocation consume capacity reserved for A/B slots or the seed. Repart definitions must use explicit size bounds; leave sufficient unallocated disk capacity in the delivered image/device. The initial image build must use a **separate initial-image repart definition set** containing only the partitions intentionally created at build time, while the complete `/usr/lib/repart.d` set is read by initrd on first boot. Do not let the build-time repart invocation pre-create B/XBOOTLDR/seed partitions by accident. Implement the initrd handoff against the pinned systemd version; the upstream mkosi Verity example orders `systemd-repart.service` after `sysroot.mount` and reads definitions from `/sysroot/usr/lib/repart.d`.
 
-A dedicated `OVOS-SEED` is the accepted preferred destination over `/boot/ovos-artifacts`. It keeps the permanent seed store separate from ESP/XBOOTLDR, avoids the FAT32 4 GiB per-file ceiling, keeps UKI retention manageable and can be mounted read-only with `nodev,nosuid,noexec`. The current engineering recommendation is to factory-populate `OVOS-SEED` from an assembly-only input as the one partition-lifecycle exception, while leaving XBOOTLDR, B slots and other configured partitions to first-boot repart. Do not reopen `/boot/ovos-artifacts` as the permanent store. If the project requires `OVOS-SEED` itself to be created at first boot, use the temporary ESP staging variant only after the capacity and initrd source-mount gates pass.
+A dedicated `OVOS-SEED` is the accepted preferred destination over `/boot/ovos-artifacts`. It keeps the seed store separate from ESP/XBOOTLDR and can be mounted read-only with `nodev,nosuid,noexec` once populated and validated. The partition is created in the factory image, but bootstrap artifacts are not included in that image. Do not reopen `/boot/ovos-artifacts` as the permanent store; instead resolve the signed acquisition/population path for the existing `OVOS-SEED` partition as an explicit implementation gate.
 
 #### 3.1.1 GPT capacity budget and ordering
 
-The final physical order can differ from this logical inventory. ESP and XBOOTLDR must be on the same disk and use the same firmware-readable filesystem type. First-boot-created partitions require free unallocated capacity on the target device. Repart definitions should bound all fixed-size partitions before `/var`, `/home` or swap are allocated.
+The final physical order can differ from this logical inventory. ESP and XBOOTLDR must be on the same disk and use the same firmware-readable filesystem type. First-boot-created partitions require free unallocated capacity on the target device. Repart definitions should bound all fixed-size partitions before root, `/home` or swap are allocated.
 
 ```text
 Factory image (mkosi)
 ├─ ESP            VFAT    512 MiB; firmware/EDK2/minimal boot chain
 ├─ XBOOTLDR       VFAT    initial signed UKI + versioned UKI slots
-├─ OVOS-SEED      ext4    signed bootstrap manifest + seed artifacts
+├─ OVOS-SEED      ext4    dedicated partition; artifact payload acquired/populated later (method open)
 ├─ usr-A          EROFS   supplied immutable /usr
 └─ usr-verity-A   raw     supplied matching Verity hash tree
 
 First boot: systemd-repart reads /sysroot/usr/lib/repart.d
 ├─ usr-B          empty   created as _empty update slot
 ├─ usr-verity-B   empty   created as _empty matching update slot
-├─ /var           Btrfs/LUKS2 or current validated unlock design
-├─ /home          Btrfs/LUKS2 according to current policy
+├─ root            Btrfs; `/var` is a Btrfs subvolume (future root LUKS2 blocked pending unattended unlock/recovery)
+├─ /home          separate Btrfs filesystem (future LUKS2 blocked pending unattended unlock/recovery)
 └─ swap / others  per current repart and encryption policy
 ```
 
-This diagram does not replace inspection of the active `mkosi.repart/`, `/usr/lib/repart.d/`, initrd and final GPT. It records the accepted lifecycle for the A/B slots and boot chain. `OVOS-SEED` remains the open lifecycle decision: engineering recommends factory-populating this one partition from a assembly-only input to avoid an initrd ESP source mount and ESP capacity pressure, but this is not yet accepted. If the project keeps every additional partition first-boot-created, first test the temporary ESP staging route and its real capacity/source-mount gates. Neither path may place artifacts in immutable `/usr` or keep them permanently on ESP/XBOOTLDR.
+This diagram does not replace inspection of the active `mkosi.repart/`, `/usr/lib/repart.d/`, initrd and final GPT. It records the accepted partition lifecycle. `OVOS-SEED` is part of the factory image, but its artifact payload is not; the trusted acquisition/population method for that existing partition remains open. Do not use `CopyFiles=` as if it refreshes an existing filesystem or reintroduce factory-bundled/ESP-staged artifacts without an explicit architecture decision.
 
 Capacity estimate before selecting partition sizes:
 
-`disk minimum ≈ ESP + XBOOTLDR (retained UKIs) + OVOS-SEED (required bootstrap files) + Host / + 2 × usr slot + 2 × usr-verity slot + /var + /home + swap + GPT/alignment/headroom`.
+`disk minimum ≈ ESP + XBOOTLDR (retained UKIs) + OVOS-SEED (required bootstrap files) + persistent root Btrfs + 2 × usr slot + 2 × usr-verity slot + separate /home Btrfs + swap + GPT/alignment/headroom`. `/var` is a subvolume within root and is not an additional GPT capacity line item.
 
 Measure this with the exact release artefacts. The `/usr` and `usr-verity` slots need **fixed compatible capacity**, not unrelated guessed values. Keep a budget for future `/usr` growth, verity-tree sizing, two retained UKIs and the largest mandatory seed image.
-
 Do not bind-mount the seed directory over `/usr/share/factory`. The seed source is not part of the immutable `/usr`; sysupdate reads it directly from `/run/ovos-seed`.
 
 ### 3.2 Host `/usr` A/B slots
@@ -125,7 +124,7 @@ Use equal-sized A/B data slots based on the measured EROFS payload plus agreed g
 
 **Initial trust-policy recommendation:** do not add `usr-verity-sig` slots/transfers unless the selected systemd image policy or external verification design needs them. The candidate UKI embeds `usrhash=` and is signed, so Secure Boot authenticates the root hash used to construct the Verity mapping; dm-verity then verifies `/usr` content. This rationale must be proven by a negative test (wrong/missing hash or substituted partition fails to boot) under the actual systemd image policy. If detached/split Verity root-hash signatures are selected, add the paired A/B signature partitions and transfer explicitly; never leave an unused signature transfer enabled.
 
-The rest of the architecture retains the intended Btrfs `/`, encrypted Btrfs `/var`, encrypted Btrfs `/home` and the existing swap/zswap policy. Their exact definitions and `/var` identity behaviour remain subject to the separate M3/M4/M13 acceptance gates; this design must not silently replace them.
+The selected topology is a persistent Btrfs root `/` containing `/etc` and the `/var` subvolume, plus a separate Btrfs `/home` filesystem. LUKS2 on root and independent LUKS2 on `/home` remain target policy only: do not enable production encryption until fully unattended device-specific unlock, recovery and provisioning are designed and tested. The existing per-boot encrypted swap prototype is separate from that deferred root/home encryption decision. Root/subvolume setup and first-boot machine-ID persistence remain acceptance gates.
 
 ### 3.2.1 Slot GUID / UUID invariant
 
@@ -266,20 +265,17 @@ With XBOOTLDR present, `PathRelativeTo=boot` intentionally targets XBOOTLDR moun
 
 ### 5.1 Source/target lifecycle
 
-Two seed lifecycle variants are provided. The current image baseline supplies the 512 MiB ESP plus populated `usr-A` and matching `usr-verity-A`; XBOOTLDR, B slots and configured state partitions remain first-boot-created. `OVOS-SEED` timing is the one unresolved decision:
+The factory image contains the 512 MiB ESP, XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A`; first-boot repart creates `usr-B`, `usr-verity-B`, persistent root Btrfs, separate `/home` and configured state partitions. `/var` is created as a Btrfs subvolume within root. The `OVOS-SEED` partition exists in the initial layout, but the bootstrap artifact payload is deliberately not bundled in the factory image. The acquisition/population route for that existing partition remains unresolved and must be approved before this installer is enabled. Candidates such as signed network acquisition or verified recovery media must be validated end-to-end; do not assume an in-factory source or temporary ESP staging exists.
 
-- **Factory-populated seed (engineering recommendation, not accepted yet):** pass a separate assembly-only `ovos-artifacts/` source tree to build-time mkosi-repart and create/populate `OVOS-SEED` in the delivered image. This removes the initrd ESP mount and 512 MiB ESP capacity dependency, while making `OVOS-SEED` the only additional pre-created partition. The build must prove the source is not copied into Host `/usr` or any unrelated payload.
-- **First-boot-created seed with temporary ESP source (alternative if strict first-boot creation is required):** stage the minimum compressed bundle at `/ovos-artifacts/` on the initial ESP input tree. In initrd, mount that ESP read-only at `/sysroot/boot-seed-source` after `sysroot.mount` and before `systemd-repart.service`; the source path `/boot-seed-source/ovos-artifacts` then resolves under `--root=/sysroot`. `CopyFiles=` populates the newly created `OVOS-SEED`. Verify the exact mount namespace and command order, bundle size and cleanup behaviour before enabling this template.
+Once the selected source has populated `OVOS-SEED`, mount it read-only at `/run/ovos-seed`, verify the trusted manifest and every digest, then run the local `systemd-sysupdate` components. If the content source is unavailable or invalid, fail closed and preserve a diagnosable/retryable state. The initial signed UKI is on XBOOTLDR; no ESP bootstrap UKI migration is part of the chosen layout.
 
-In both cases the permanent source is the dedicated read-only `OVOS-SEED` partition, not `/usr/share/factory`, ESP, or XBOOTLDR. Keep the ESP staging bundle if installation fails; remove it only after the seed image has been verified and the seed transaction succeeds.
+#### Historical ESP-staging capacity gate (not selected in the current design)
 
-#### ESP capacity gate (required only for the first-boot-created seed alternative)
+The following capacity considerations apply only if the project explicitly reopens the superseded ESP-staging alternative; they are not an active implementation requirement. Do not assume compressed file sizes alone establish that a bundle fits. Any reopened proposal must measure the real 512 MiB FAT ESP after including Raspberry Pi firmware, EDK2 files, systemd-boot and the proposed temporary bootstrap UKI, then record allocated bytes, free space, exact file list, sizes and hashes. The required free-space reserve must be a release-policy value derived from actual growth and update needs. No ESP-staging capacity-gate procedure is part of the current repository baseline; create and review one before reopening that alternative.
 
-Do not estimate from compressed file sizes alone and assume the bundle fits. Build the real 512 MiB ESP with the same `mkosi.repart` path used for release construction, including Raspberry Pi firmware, EDK2 files, systemd-boot and the temporary bootstrap UKI. Then measure the mounted FAT filesystem's available bytes after the complete `/ovos-artifacts/` tree has been copied. Record both allocated bytes (`du`/filesystem accounting) and free bytes (`df`), because FAT allocation clusters and directory metadata differ from the source filesystem. Include the exact staged file list, sizes and hashes in build output. Treat the minimum required free-space reserve as a release-policy value to be selected from actual growth/update needs, not as a guessed constant. Fail the build if the payload plus the approved reserve does not fit. The test procedure is in [`ovos-image-update-examples/tests/ESP-SEED-CAPACITY-GATE.md`](ovos-image-update-examples/tests/ESP-SEED-CAPACITY-GATE.md).
+Historical note only: the ESP-staging alternative also assumed a temporary bootstrap UKI on ESP and a later XBOOTLDR migration. Neither is part of the selected design. Do not apply this procedure unless that architecture decision is explicitly reopened. Its original failure/retry cautions are retained only as historical design notes.
 
-The ESP staging folder is temporary source material only, not a permanent store. The required bootstrap UKI is a separate file and remains on ESP until the migration procedure has verified a subsequent boot from XBOOTLDR. Under the ESP-staging alternative, do not remove the staged seed after `systemd-repart` alone succeeds; remove it only after the destination `OVOS-SEED`, signed manifest, seed installation and atomic completion marker have all been verified.
-
-In either variant the final mount is read-only at `/run/ovos-seed`. The contents should be compressed source artifacts plus the signed manifest, for example:
+For the selected acquisition/population route, the final mount is read-only at `/run/ovos-seed`. Its contents should be compressed source artifacts plus the signed manifest, for example:
 
 ```text
 /run/ovos-seed/
@@ -298,12 +294,12 @@ Keep each artifact's own version in its `@v` filename (for example `ovos-runtime
 For local `Type=regular-file` sources, systemd-sysupdate copies the selected files but does not provide the URL source GPG-manifest verification that `Verify=` controls. The `ovos-seed-install` oneshot must therefore:
 
 1. Require the `OVOS-SEED` mount to be read-only and validate its expected partition identity.
-2. Verify `bootstrap-manifest.json.sig` with a pinned public key shipped in the immutable Host trust store; do not treat a mutabl key fetched from `OVOS-SEED` as trusted.
+2. Verify `bootstrap-manifest.json.sig` with a pinned public key shipped in the immutable Host trust store; do not treat a mutable key fetched from `OVOS-SEED` as trusted.
 3. Verify every required file digest against the signed manifest and check the expected artifact ID, architecture, DDI/image policy, Host compatibility, Runtime ABI and per-resource version. If a separate `SHA256SUMS` is used, the signed bootstrap manifest must bind its digest; avoid two unauthenticated manifests that can be substituted independently.
 4. Fail closed if anything is missing, changed, unexpected or signed by an untrusted key.
 5. Invoke local-source `systemd-sysupdate` definitions only after all preflight checks pass.
 6. Inspect the installed file inventory and validate the raw DDI images/Verity policy before allowing activation.
-7. Write an atomic seed-completion marker under encrypted `/var` only after every mandatory artifact has passed installation and post-install validation.
+7. Write an atomic seed-completion marker under `/var/lib/` only after every mandatory artifact has passed installation and post-install validation. This state is intended to fall inside the future root LUKS2 boundary, but production root encryption remains blocked pending unattended unlock/recovery.
 
 Do not assume that signing the UKI authenticates sibling files on a boot partition. UKI signing, signed seed manifest, image Verity and runtime compatibility are separate trust checks.
 
@@ -312,7 +308,7 @@ Do not assume that signing the UKI authenticates sibling files on a boot partiti
 Example component-specific local override staged as `/run/sysupdate.runtime.d/10-runtime.transfer` (with the online counterpart installed as `/usr/lib/sysupdate.runtime.d/10-runtime.transfer`):
 
 ```ini
-[Transfer]
+[Transfe]
 
 [Source]
 Type=regular-file
@@ -333,29 +329,27 @@ This template intentionally contains no `Verify=yes`: that setting is not a loca
 
 ### 5.4 Required unit ordering and fail-closed conditions
 
-The seed installer must not be pulled in merely because `/var/lib` exists as a directory on the underlying root filesystem. It must verify that the intended `/var` is an actual mounted filesystem and that it has passed the project’s identity/unlock validation.
+The seed installer must not be pulled in merely because `/var/lib` exists. It must verify that the persistent root filesystem is mounted and valid, that the expected `/var` Btrfs subvolume exists at the expected path, and that first-boot machine-ID/repartition validation has succeeded. `/var` itself is not expected to be a separate mount.
 
 Logical ordering:
 
 ```text
-Bootstrap UKI from ESP
-  → initrd mounts the ESP read-only at /sysroot/boot-seed-source
-  → systemd-repart creates XBOOTLDR, B slots, OVOS-SEED and configured state partitions
-  → repart copies /boot-seed-source/ovos-artifacts into the new OVOS-SEED
-  → temporary initrd source mount is unmounted before switch-root
-  → correct /usr mounted with matching Verity hash
-  → intended /var mounted and, where required, unlocked
-  → machine-id / DDI identity gate passed
-  → OVOS-SEED mounted read-only
-  → signed manifest + every digest verified
-  → local-source systemd-sysupdate completes
-  → installed DDI and ABI metadata validated
+Factory image boots its initial signed UKI from XBOOTLDR
+  → initrd mounts the matching immutable /usr with Verity validation
+  → first-boot systemd-repart creates usr-B, usr-verity-B, persistent root Btrfs, /home and configured state
+  → first-boot setup creates /var as a Btrfs subvolume within root
+  → persistent root, /var and first-boot machine-ID/repart idempotence are validated
+  → approved seed acquisition/population path obtains public artifacts for the existing OVOS-SEED partition (method still open)
+  → populated OVOS-SEED mounted read-only
+  → trusted signed manifest + every artifact digest verified
+  → local-source systemd-sysupdate components install the required compatible set
+  → installed images and ABI metadata validated
   → seed-completion marker committed atomically
   → required host extensions / Portable Services may activate
   → local platform/OVOS health checks
 ```
 
-The actual unit graph should use `RequiresMountsFor=/var/lib/portables /var/lib/ovos /var/lib/extensions /var/lib/confexts`, explicit dependencies on the selected cryptsetup and storage-validation units, a hard project-owned `/var` identity-check service (or an `ExecStartPre=` verifier that exits non-zero) and a separate seed mount dependency. The seed source is not copied into `/usr/share/factory`; `/run/ovos-seed` is a read-only mount of the dedicated `OVOS-SEED` partition. Do not rely on a failing `ConditionPathIsMountPoint=/var` alone as the fail-closed check: systemd may skip a unit whose condition is false instead of propagating a hard failure. The seed installer must also have a hard `Requires=`/`After=` dependency on the project-owned `/var` identity gate once that unit is implemented. The exact name of the current `/var` unlock/identity gate does not yet exist as an accepted contract and must not be guessed in a drop-in. Do not accept `ConditionPathExists=/var/lib` alone as evidence of the correct storage volume. The exact unit ordering must be tested with first boot, encrypted `/var` unlock failure, missing `/var`, foreign `/var`, partially installed seeds and normal subsequent boots.
+The actual unit graph should use `RequiresMountsFor=/var/lib/portables /var/lib/ovos /var/lib/extensions /var/lib/confexts`, an explicit dependency on root/subvolume validation and a separate seed mount dependency. The seed source is not copied into `/usr/share/factory`; `/run/ovos-seed` is a read-only mount of the dedicated `OVOS-SEED` partition. Do not use `ConditionPathIsMountPoint=/var` as a validation check because `/var` is a subvolume and not a separate mount. Implement a project-owned root/first-boot validation service (or a hard `ExecStartPre=` verifier) which exits non-zero if root storage is missing/invalid, `/var` is absent or not a Btrfs subvolume, or machine-ID/repart validation has failed. Root LUKS2 unlock dependencies are future work and must not be enabled before the unattended unlock/recovery design is accepted. Do not accept `ConditionPathExists=/var/lib` alone as evidence of valid storage. Test unit order on first boot, unexpected/missing `/var` subvolume, failed root/repart validation, partially installed seeds and normal subsequent boots.
 
 ### 5.5 Idempotence and factory reset
 
@@ -373,7 +367,7 @@ For regular-file targets, use `Mode=0444` and verify image content integrity bef
 
 ## 6. Online Runtime, Portable Service and host-extension updates
 
-Install immutable, versioned raw image files under encrypted `/var`:
+Install immutable, versioned raw image files under `/var/lib/` on the persistent root filesystem. This storage is intended to be protected by the future root LUKS2 boundary, but is not production-encrypted until the unattended unlock/recovery gate passes:
 
 ```text
 /var/lib/portables/             # versioned Layer 2 Runtime and Layer 3 Portable Service images
@@ -385,7 +379,7 @@ Install immutable, versioned raw image files under encrypted `/var`:
 
 Do **not** put all versioned sysext/confext files directly in the default discovery directories: systemd may consider all images it finds there for merging. The OVOS activation coordinator should validate one candidate, materialize it as a single fixed-name regular file (a hard link in the same `/var` filesystem is a candidate to avoid duplicating large payloads), atomically switch the active file, refresh the corresponding extension namespace in a controlled maintenance window, and restore the prior active file on failure. Prototype the exact regular-file/link handling with pinned `systemd-sysext` and `systemd-confext`; do not assume symlink handling is valid.
 
-The first implementation should use the existing encrypted `/var` partition rather than introducing a second content DDI at the same time. Revisit a dedicated encrypted `OVOS-CONTENT` partition only if measurements or lifecycle requirements demonstrate a concrete advantage.
+The first implementation should use `/var/lib/` on persistent root rather than introducing a second content DDI at the same time. Root LUKS2 remains blocked pending unattended unlock and recovery. Revisit a dedicated encrypted `OVOS-CONTENT` partition only if measurements or lifecycle requirements demonstrate a concrete advantage.
 
 For independently released images, use separate systemd-sysupdate components/definition sets (for example Runtime, messagebus, core, audio, and an approved hardware addon). A component's `.transfer` files have their own source version and target location; do not force independently versioned services into the Host UKI/`/usr` release cohort. Use optional features for payloads deliberately intended to track a Host release in lock-step.
 
@@ -430,7 +424,7 @@ For OVOS, do not mark the boot good merely because systemd reached a generic tar
 
 - expected Host `IMAGE_ID`/`IMAGE_VERSION`;
 - matching mounted `/usr` and successful Verity activation;
-- valid `/var` identity/mount and persistent state availability;
+- valid persistent root, expected `/var` subvolume and first-boot machine-ID state;
 - D-Bus/systemd base health;
 - profile-selected platform readiness (audio profile checks only when the selected profile requires audio);
 - required initial Portable Services running and responding to a local readiness probe;
@@ -453,9 +447,9 @@ A failed boot can only count down after a subsequent boot attempt. A hardware/sy
 
 - Preserve a small signed recovery UKI or a supported physical recovery route on removable media. A recovery UKI on the ESP must not be matched by the normal A/B UKI transfer pattern.
 - Recovery mode must inspect `bootctl status`, boot entry filenames/tries, `systemd-sysupdate list`, GPT labels/types/UUIDs and Verity status before writing.
-- Do not reformat `/var`, rotate encryption keys, or erase the failed slot automatically as part of boot recovery.
+- Do not reformat the persistent root or `/home`, delete/recreate the `/var` subvolume, rotate encryption keys, or erase the failed slot automatically as part of boot recovery.
 - Reinstall a known-good Host release from a signed remote source or verified recovery media, validate the resulting root hash/signature and UKI, and only then reboot.
-- If the intended `/var` cannot be unlocked or fails the machine-ID/DDI check, enter a storage-recovery mode; do not seed to the underlying root filesystem's `/var` directory.
+- If persistent root storage is missing/invalid, the expected `/var` subvolume is absent, or the machine-ID/first-boot validation fails, enter a storage-recovery mode; never seed into an unintended fallback directory on the underlying root filesystem.
 
 ### 7.4 Rollback is not anti-rollback
 
@@ -475,15 +469,17 @@ BOOTSTRAP_UKI_ON_ESP
   → SEED_SOURCE_MOUNTED_READ_ONLY
   → SEED_SIGNATURE_AND_DIGESTS_VALID
   → SYSUPDATE_SEED_INSTALLED
-  → INSTLLED_IMAGES_VALIDATED
+  → INSTALLED_IMAGES_VALIDATED
   → SEED_COMPLETE_MARKER_WRITTEN
   → SERVICES_ACTIVATED
   → HEALTH_CHECKED
 ```
 
-Any failure before `SEED_COMPLETE_MARKER_WRITTEN` must leave the marker absent, keep dependent services inactive, and allow an idempotent retry after the cause has been resolved. A partial installation must not be advertised as a complete seed set. This installation process only starts after the seed lifecycle variant is resolved and the source has passed signature/digest checks. The temporary UKI on ESP must not be removed until a subsequent boot demonstrably ran the copied UKI from XBOOTLDR and the associated Host health check passed.
+Any failure before `SEED_COMPLETE_MARKER_WRITTEN` must leave the marker absent, keep dependent services inactive, and allow an idempotent retry after the cause has been resolved. A partial installation must not be advertised as a complete seed set. This installation process only starts after the approved acquisition/population route has been implemented and the source has passed signature/digest checks. The selected design has no temporary ESP UKI to migrate or remove; validate that the initial factory-image UKI is read from XBOOTLDR and that boot counting works on the pinned systemd-boot/EDK2 build.
 
-### ESP bootstrap → XBOOTLDR migration
+### Historical alternative — ESP bootstrap → XBOOTLDR migration (not selected)
+
+The following sequence i retained as historical design material only. The accepted image layout already includes XBOOTLDR and places the initial signed UKI there; no ESP bootstrap UKI migration is required. Do not implement this alternative unless the project explicitly reopens the boot-layout decision.
 
 ```text
 FIRST BOOT UKI LOADED FROM ESP
@@ -497,7 +493,7 @@ FIRST BOOT UKI LOADED FROM ESP
   → only now remove the temporary ESP UKI copy
 ```
 
-Never delete or overwrite the bootstrap UKI during the same operation that first creates XBOOTLDR. Retaining it is a safety measure, but do not assume it alone guarantees automatic rollback: test systemd-boot entry discovery, the previous known-good UKI slot on XBOOTLDR and the actual recovery selection path. If migration or the first XBOOTLDR boot fails, preserve the ESP copy and enter recovery/retry rather than leaving the device without a known boot path. The final product image may keep a separately named recovery UKI on the ESP only if the release policy explicitly chooses and tests that variant.
+These safeguards apply only to that historical alternative. For the selected layout, validate discovery/selection of the UKI on factory-created XBOOTLDR, the previous known-good UKI, boot counting, and a separately selected recovery route if required.
 
 ### Host update
 
@@ -517,7 +513,7 @@ FETCH SIGNED RELEASE METADATA + REMOTE SHA256SUMS VERIFY
 
 ```text
 FETCH + REMOTE SIGNATURE/DIGEST VERIFY
-  → INSTALL VERSIONED RAW IMAGES UNDER ENCRYPTED /var
+  → INSTALL VERSIONED RAW IMAGES UNDER /var/lib ON PERSISTENT ROOT (FUTURE ROOT LUKS2 BOUNDARY DEFERRED)
   → CHECK IMAGE POLICY + HOST COMPATIBILITY + RUNTIME ABI
   → ACTIVATE CANDIDATE SET
   → SERVICE + LOCAL FUNCTIONAL HEALTH CHECK
@@ -537,11 +533,11 @@ FETCH + REMOTE SIGNATURE/DIGEST VERIFY
 
 - [ ] Build the factory image with the existing 512 MiB ESP, the project's required bootstrap/root arrangement, and only populated `usr-A` + `usr-verity-A` among the `/usr` A/B slots.
 - [ ] Ensure build-time mkosi repart definitions do not pre-create first-boot partitions. Validate the full `/usr/lib/repart.d` set separately with the initrd `systemd-repart` invocation.
-- [ ] First-boot create XBOOTLDR, `usr-B`, `usr-verity-B`, `/var`, `/home` and configured swap/other partitions. Do not pre-create XBOOTLDR/B slots in build-time `mkosi.repart/`; inspect actual GPT type GUIDs and filesystem types.
-- [ ] Resolve the `OVOS-SEED` population contract before enabling it: either prove a staging source for first-boot `CopyFiles=` (including initrd/ESP size and mount ordering) or explicitly accept the factory-populated-seed exception if the temporary ESP-staging experiment fails the measured capacity/order gate. Never create an empty seed partition and then assume it will be populated later by `CopyFiles=`.
+- [ ] Factory image contains ESP, XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A`; first boot creates `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, `/home` and configured swap/other GPT partitions. Do not pre-create B slots, root or `/home` in build-time `mkosi.repart/`; `/var` is a subvolume created within root, not a GPT partition.
+- [x] Keep the factory-image `OVOS-SEED` partition as an empty/destination partition; do not include bootstrap artifact payloads in the factory image. The acquisition/population route is a separate implementation gate and is not satisfied by `CopyFiles=` on an already-existing partition.
 - [ ] Generate two test UKIs with different embedded `usrhash=` values and confirm each boots/mounts only its matching `/usr` payload.
 - [ ] Confirm `usrhash=`, dm-verity activation and `mount.usr=dissect` semantics on systemd 262. If the detached `usr-verity-sig` path is selected, separately prove root-hash signature enrollment/validation and include its A/B slots/transfers.
-- [ ] Confirm `systemd-boot` reads the migrated UKI from XBOOTLDR and boot-count filename changes persist on the actual FAT filesystem; confirm the ESP bootstrap UKI remains available until the first successful XBOOTLDR boot.
+- [ ] Confirm the factory-image UKI on XBOOTLDR is discovered and booted by the pinned EDK2/systemd-boot build, and boot-count filename changes persist on the actual FAT filesystem. No ESP-to-XBOOTLDR migration is part of the selected design.
 
 ### G2 — Host sysupdate
 
@@ -551,12 +547,12 @@ FETCH + REMOTE SIGNATURE/DIGEST VERIFY
 - [ ] Interrupt updates at each transfer boundary and prove that the currently bootable cohort remains bootable.
 - [ ] Test wrong source UUID, wrong Verity hash, missing signature, corrupted UKI, insufficient disk space and a validly signed downgrade.
 
-### G3 — seed install / `/var`
+### G3 — seed installation / persistent root / `/var` subvolume
 
-- [ ] Confirm the chosen `OVOS-SEED` lifecycle. If first-boot-created, prove the actual staging source and mount/order path; if ESP-staged, prove the temporary source is mounted read-only under `/sysroot/boot-seed-source`, copied during first-boot repart, and deleted only after successful seed verification/installation; if factory-populated, prove the assembly-only source is copied to the dedicated GPT partition and excluded from final `/usr`. In either case, mount the partition read-only, verify identity/manifest/digests, and never use `/usr/share/factory` as the permanent source.
+- [ ] Implement and validate the approved way to populate the factory-created `OVOS-SEED` partition; the factory image must not contain bootstrap artifact payloads. Verify the chosen signed network/recovery/other approved source, partition identity, readonly final mount and failure/retry semantics.
 - [ ] Reject altered manifest, invalid signature, absent artifact, wrong digest, wrong architecture, incompatible runtime ABI and wrong DDI type.
-- [ ] Test initial boot from the temporary ESP bootstrap UKI, first-boot repart creation, UKI migration to XBOOTLDR, the subsequent XBOOTLDR boot, and removal of the ESP bootstrap only after success.
-- [ ] Test empty encrypted `/var`, reboot with populated `/var`, missing `/var`, locked `/var`, foreign/mismatched `/var`, missing seed staging source, undersized seed capacity and interrupted seed transfer.
+- [ ] Test initial boot using the factory-image UKI on XBOOTLDR; there is no temporary ESP UKI or migration step in the selected design.
+- [ ] Test a fresh root Btrfs filesystem with `/var` subvolume creation, reboot with persistent `/var` state, missing root, missing/unexpected `/var` subvolume, machine-ID persistence/clone behaviour, unavailable or invalid seed acquisition source, insufficient free space on `OVOS-SEED` and interrupted seed population. Keep encrypted-root unlock/failure tests in the deferred Phase D gate until unattended unlock/recovery is selected.
 - [ ] Prove regular boot does not replace newer installed images with older seeds.
 - [ ] Test factory reset and demonstrate either retained-seed reinstallation or documented signed network/recovery reacquisition.
 
@@ -579,7 +575,7 @@ FETCH + REMOTE SIGNATURE/DIGEST VERIFY
 
 - The exact `mount.usr=dissect` + `usrhash=` behavior for two `usr` slots under the pinned systemd version.
 - Whether all selected raw EROFS+Verity DDI image types are accepted by the pinned `portablectl`, `systemd-dissect`, `systemd-sysext` and `systemd-confext` image policies.
-- The final machine-ID/`/var` identity handoff and device-specific unlock order.
+- First-boot machine-ID persistence, root Btrfs and `/var` subvolume setup/idempotence, plus the eventual device-specific root-unlock order. Production root/home encryption remains deferred.
 - Final partition sizing from real Runtime, service, seed and UKI artifacts.
 - The selected local manifest signature format and verifier implementation.
 - The exact boot-health gating of `systemd-bless-boot.service` plus watchdog/reboot behavior.
@@ -625,4 +621,5 @@ These references describe upstream behavior, not proof that the exact v262 devel
 
 ## Corrected partition lifecycle (2026-10-21)
 
-The factory disk image created by mkosi includes and populates **ESP (512 MiB), XBOOTLDR, `OVOS-SEED`, `usr-A` and `usr-verity-A`**. The ESP contains the minimal firmware boot chain; the initial UKI is placed on XBOOTLDR. There is no temporary ESP UKI and no first-boot XBOOTLDR migration. `OVOS-SEED` is also created and populated by mkosi from a build-only/assembly-only source; that source must not leak into Host `/usr` or other partitions. First-boot `systemd-repart`, reading the full partition definitions from immutable `/usr/lib/repart.d`, creates **`usr-B`, `usr-verity-B`, `/var`, `/home` and other configured state partitions**. This correction supersedes earlier text in this document that mistakenly said XBOOTLDR was created on first boot.
+The factory disk image created by mkosi includes **ESP (512 MiB), XBOOTLDR, the `OVOS-SEED` partition, `usr-A` and `usr-verity-A`**. The factory image does **not** include bootstrap artifact payloads. The ESP contains the minimal firmware boot chain and the initial signed UKI is on XBOOTLDR; there is no temporary ESP UKI and no first-boot XBOOTLDR migration. The approved acquisition/population method for the existing `OVOS-SEED` partition remains open and must pass signature/digest, retry and recovery tests. First-boot `systemd-repart`, reading the full partition definitions from immutable `/usr/lib/repart.d`, creates **`usr-B`, `usr-verity-B`, the persistent root Btrfs partition, separate `/home` and other configured GPT state partitions**. First-boot setup creates `/var` as a Btrfs subvolume within root; there is no separate `/var` GPT partition. This correction supersedes earlier text in this document that incorrectly bundled seed payloads into the factory image, treated `/var` as a standalone partition, or implied XBOOTLDR was created on first boot.
+

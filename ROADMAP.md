@@ -4,8 +4,8 @@
 **Status:** ACTIVE — subtasks are tracked; no major milestone is accepted as complete yet  
 **Primary target:** Raspberry Pi 4 / BCM2711, aarch64 / Cortex-A72  
 **Milestones:** M0–M13 plus cross-cutting security/performance tracks  
-**Reviewed:** 2026-10-21  
-**Related documents:** README.md, ARCHITECTURE.md, SECURITY.md, SYSTEMD-SERVICE-HARDENING.md, ENCRYPTION.md, PERFORMANCE.md, COMPRESSION.md, PIPEWIRE-SYSTEM-SERVICES-OVOS-2026-10-18.md
+**Reviewed:** 2026-10-30  
+**Related documents:** README.md (project overview), DEVELOPMENT.md (technical implementation status), ARCHITECTURE.md, SECURITY.md, TODO/SYSTEMD-SERVICE-HARDENING.md, ENCRYPTION.md, PERFORMANCE.md, COMPRESSION.md, TODO/IMAGE-UPDATE-CHAIN.md
 
 ---
 
@@ -40,20 +40,20 @@ Status is based on the supplied source documents and recent user-reported tests.
 | M0 — Baseline / governance | PARTIAL | Configuration and architecture research are recorded, but a known-good artifact plus complete machine-readable manifest and an ADR directory/register are not proven. |
 | M1 — Buildroot mapping | PARTIAL | External tree, Host rootfs/kernel/DTB handoffs exist; exact revisions, firmware/UKI artifact contract, package ownership and immutable manifests remain open. |
 | M2 — RPi4 boot vertical slice | PARTIAL — prototype boot observed | A non-RT/prototype image reached login on physical RPi4; the current `7.3.0-rc7-ovos-rt` candidate has clean-built and booted in QEMU. System-wide audio profile smoke tests also pass in separate QEMU `audio` and `chat-only` builds. Exact source/config/image provenance, full initrd/UKI audit, repeated cold-boot acceptance, current RT image on physical RPi4, real audio I/O, signed Secure Boot and full Verity acceptance remain open. |
-| M3 — Immutable GPT/DDI image | PARTIAL | The image architecture includes Btrfs partitions for `/`, `/var`, and `/home`; exact active repart definitions, mount/first-boot behaviour and foreign-volume handling still require validation. |
-| M4 — Machine ID + `/var` | BLOCKER / RESEARCH | Initrd-to-host machine-ID and `/var` DDI identity lifecycle remain unresolved and require the test matrix below. |
+| M3 — Immutable GPT/DDI image | PARTIAL | Target layout: Btrfs root `/` containing the `/var` subvolume, plus a separate Btrfs `/home` partition. Active repart definitions, partition weights/growth, subvolume creation and booted mount behaviour still require acceptance. |
+| M4 — First-boot machine identity | BLOCKER / RESEARCH | First-boot `/etc/machine-id` state, persistence, clone behaviour, initrd/host handoff and repart idempotence remain to be tested. `/var` is a root Btrfs subvolume, not a separate DDI. |
 | M5 — Layer 2 Runtime + ABI | GAP / format selected | Separate Runtime defconfig and package/filesystem/ABI manifests are still missing. On 2026-10-20, raw EROFS + Verity was selected as the distributed image format; no validated Runtime image exists yet. |
 | M6 — Portable Service primitive | GAP / format selected | No accepted Runtime base + service extension integration test is evidenced. Raw EROFS + Verity was selected for distributed images; image trust, metadata, local/remote integrity and per-service hardening still require validation. |
 | M7 — Runtime composition | RESEARCH | Direction selected, but the project-systemd implementation, measurements, independent update and rollback are not proven. |
 | M8–M9 — OVOS services | GAP | Production Portable Service packaging and service-specific acceptance tests remain open. |
-| M10 — Independent updates / A/B | PARTIAL — concrete design drafted | Host UKI + `/usr`/Verity cohort, ESP/XBOOTLDR/`OVOS-SEED` roles and candidate transfer templates are now documented in `IMAGE-UPDATE-CHAIN.md`; no real-image A/B update, boot-health gate or rollback has yet been accepted. |
+| M10 — Independent updates / A/B | PARTIAL — concrete design drafted | Host UKI + `/usr`/Verity cohort, ESP/XBOOTLDR/`OVOS-SEED` roles and candidate transfer templates are now documented in `TODO/IMAGE-UPDATE-CHAIN.md`; no real-image A/B update, boot-health gate or rollback has yet been accepted. |
 | M11 — Integrity / trust / signing | PARTIAL | Hooks and architecture exist; the full on-device Secure Boot + signed UKI + Verity chain, key lifecycle and anti-rollback are not accepted. |
 | M12 — Production release | GAP | Depends on the prior acceptance contracts, security/performance CI and release provenance. |
-| M13 — Encrypted persistent storage | NEW / RESEARCH | Policy is accepted. LUKS2 implementation, device-bound unlock, recovery, lifecycle and target performance are not yet implemented/validated. |
-| Swap / zswap memory compression | RESEARCH — direction selected | zswap-first with a backing swap tier is the target direction; kernel config, pressure-aware shrinker, encrypted backing swap, pool cap and real write reduction remain to be tested. |
-| Cross-cutting service/extension hardening | DESIGN ACCEPTED / GAP | Per-service policy and image-trust contract are documented in `SYSTEMD-SERVICE-HARDENING.md`; no accepted Portable Service prototype, enforcement tests or production image-policy implementation is evidenced. |
+| M13 — Encrypted persistent storage | BLOCKED / DEFERRED | Target policy: LUKS2 root + `/var` subvolume and independent LUKS2 `/home`. Do not enable production root/home encryption until fully unattended device-specific unlock, recovery and provisioning are designed and tested. |
+| Swap / zswap memory compression | PROTOTYPE PARTIAL | Per-boot encrypted backing swap was tested in QEMU (activation, reboot, stop and restart). Zswap is enabled with LZ4; real write reduction, shrinker policy, cap and representative workload/target tests remain open. |
+| Cross-cutting service/extension hardening | DESIGN ACCEPTED / GAP | Per-service policy and image-trust contract are documented in `TODO/SYSTEMD-SERVICE-HARDENING.md`; no accepted Portable Service prototype, enforcement tests or production image-policy implementation is evidenced. |
 | KRT — Linux 7.3 + PREEMPT_RT resource management (parallel track) | PARTIAL — RT candidate booted in QEMU | A clean build and QEMU boot of `7.3.0-rc7-ovos-rt` are reported, and the supplied runtime baseline reports `#1 SMP PREEMPT_RT`. The exact runtime config is not yet reconciled with a separately supplied merged `.config` that has `CONFIG_PREEMPT_RT` unset. Physical RPi4, RT driver/audio acceptance, resource policy, latency baseline, fault injection and soak testing remain open. |
-| Artifact compression (AD-21) | RESEARCH — direction proposed | EROFS small-file latency, initrd boot impact, and Btrfs `/`, `/var`, `/home` read/write CPU and latency have not been measured on the physical RPi4; detailed matrix is in `COMPRESSION.md`. |
+| Artifact compression (AD-21) | RESEARCH — direction proposed | EROFS small-file latency, initrd boot impact, and Btrfs root `/` (with `/var` subvolume) and separate `/home` read/write CPU and latency have not been measured on the physical RPi4; detailed matrix is in `COMPRESSION.md`. |
 
 **No M0–M13 milestone is marked complete as a whole** because its full acceptance criteria are not yet evidenced. Individual verified tasks below are updated where the available test history supports them. KRT is a parallel engineering track, not a claim that the production-release milestone has been completed.
 
@@ -158,12 +158,12 @@ Status is based on the supplied source documents and recent user-reported tests.
 
 - [x] Define the ESP role.
 - [x] Select XBOOTLDR for versioned A/B UKIs; mkosi creates XBOOTLDR in the factory image. Validate boot selection and boot counting on the pinned EDK2/systemd-boot build.
-- [ ] Validate boot-loader migration: first boot from ESP bootstrap UKI, copy/verify UKI on XBOOTLDR, boot successfully from XBOOTLDR, then and only then remove the temporary ESP copy.
+- [ ] Validate that the factory-image UKI on XBOOTLDR is discoverable and boots through the pinned EDK2/systemd-boot path; no ESP-to-XBOOTLDR migration is part of the selected layout.
 - [x] Define the intended immutable `/usr` EROFS role.
-- [x] Define the intended `/var` DDI role at architecture level.
-- [x] Define the intended `/home` DDI role at architecture level.
-- [x] Btrfs partitions for `/`, `/var`, and `/home` are part of the current image design (per the latest project clarification).
-- [ ] Reconcile the exact active `mkosi.repart` definitions, partition sizes/labels, initial filesystem population and runtime mount options for all three Btrfs partitions.
+- [x] Define `/var` as a Btrfs subvolume within persistent root; there is no separate `/var` GPT DDI in the target topology.
+- [x] Define the separate Btrfs `/home` partition role at architecture level.
+- [x] Target topology defined: Btrfs root `/` with `/var` as a subvolume, plus a separate Btrfs `/home` partition.
+- [ ] Reconcile active repart definitions, root/home sizing and weighting, filesystem growth, `/var` subvolume creation, initial population and effective mount options.
 - [x] Define volatile `/run` semantics.
 - [x] Document `/etc` configuration semantics: generated from controlled factory defaults; secrets must not be baked into those defaults.
 
@@ -171,10 +171,10 @@ Older GAP-analysis snapshots predate the latest clarification and must not be us
 
 ## 3.2 First-boot storage behaviour
 
-- [ ] Test first boot with new `/var`.
-- [ ] Test reboot with existing `/var`.
-- [ ] Test missing `/var`.
-- [ ] Test foreign `/var`.
+- [ ] Test first boot with a new root Btrfs filesystem and `/var` subvolume.
+- [ ] Test reboot with persistent root state and the existing `/var` subvolume.
+- [ ] Test missing or unexpected `/var` subvolume.
+- [ ] Test root Btrfs growth and `/var` subvolume/mount behaviour.
 - [ ] Test factory reset.
 - [ ] Test cloning.
 - [ ] Test reinstall.
@@ -189,7 +189,7 @@ Older GAP-analysis snapshots predate the latest clarification and must not be us
 ### M3 acceptance
 
 - [ ] The partition layout is explicit, reproducible and validated on hardware.
-- [ ] `/usr`, `/var` and `/home` semantics are visible in the image manifest.
+- [ ] `/usr`, root Btrfs + `/var` subvolume, and separate `/home` semantics are visible in the image manifest.
 
 ---
 
@@ -204,9 +204,9 @@ Older GAP-analysis snapshots predate the latest clarification and must not be us
 
 ## 4.2 Alternative paths
 
-- [ ] Evaluate correct persistence through `/etc` / `/var` without ad-hoc copying.
+- [ ] Verify `/etc/machine-id` is created and persisted on writable root without ad-hoc copying.
 - [ ] Evaluate factory-time per-device provisioning.
-- [ ] Evaluate explicit relaxed `/var` mounting only as a security-reviewed fallback.
+- [ ] Keep `/var` as a subvolume of root; do not introduce a separate `/var` DDI or relaxed separate-volume discovery as part of this topology.
 - [ ] Evaluate hardware + installation seed derived identity only if required.
 
 ## 4.3 Required test matrix
@@ -218,8 +218,8 @@ Older GAP-analysis snapshots predate the latest clarification and must not be us
 - [ ] clone before first boot;
 - [ ] clone after provisioning;
 - [ ] factory reset;
-- [ ] foreign `/var`;
-- [ ] missing `/var`;
+- [ ] missing or unexpected `/var` subvolume;
+- [ ] root Btrfs growth and first-boot idempotence;
 - [ ] initrd ID vs host ID;
 - [ ] current project systemd;
 - [ ] newer validated systemd.
@@ -227,7 +227,7 @@ Older GAP-analysis snapshots predate the latest clarification and must not be us
 ### M4 acceptance
 
 - [ ] A generic image reliably establishes/preserves the intended machine identity.
-- [ ] Correct `/var` discovery works across first boot and subsequent boots.
+- [ ] The persistent root and `/var` subvolume are present and consistent across first boot and subsequent boots.
 - [ ] Cloning, factory reset and update behaviour are documented.
 
 ---
@@ -328,7 +328,7 @@ Older GAP-analysis snapshots predate the latest clarification and must not be us
 
 ## 7.1 Validate the selected implementation target
 
-The implementation target is a Buildroot Layer 2 Runtime used as the base image, with per-service Layer 3 Portable Service extensions. This is distinct from host `systemd-sysext`, which overlays host-visible `/usr`/`/opt` and does not automatically supply files inside a separate Portable Service root.
+The implementation target is a Buildroot Layer 2 Runtime used as the base image, with per-service Layer 3 Portable Service extensions. This is distinct from host `systemd-sysext`, which overlays host-visible `/usr`/`/opt` and does not automatically supply files inside a separate Portable Service root
 
 - [ ] Validate Runtime-base + service-extension composition on the project's exact systemd version.
 - [ ] Compare with a self-contained service image as a control case.
@@ -497,7 +497,6 @@ It exercises Python/runtime dependencies while avoiding immediate broad hardware
 - [ ] Bind primary output logically.
 - [ ] Bind notification output logically.
 - [ ] Remove application dependence on ALSA enumeration.
-
 ## 11.3 Health and inventory
 
 - [ ] Define hardware inventory schema.
@@ -527,7 +526,7 @@ The `chat-only` fallback test closes only that safe-default test case; it does n
 - [x] The user reports an RC7-era `rpi-7.3.y` source state and supplied candidate SHA `6634f17dc1348df5d3c98023c24ad9891318a600`.
 - [ ] Verify that candidate SHA against the exact source checkout.
 - [x] The current image reportedly boots on physical Raspberry Pi 4 and in QEMU to a login/working shell path.
-- [x] Capture a QEMU runtime snapshot of `uname -a`, `/proc/version`, `/proc/cmdline`, systemd build identity, unit-failure state, PSI files and selected boot-journal findings; see [`KERNEL-BOOT-DMESG.md`](KERNEL-BOOT-DMESG.md).
+- [x] Capture a QEMU runtime snapshot of `uname -a`, `/proc/version`, `/proc/cmdline`, systemd build identity, unit-failure state, PSI files and selected boot-journal findings. Retain the raw journal and command output alongside the corresponding build/image evidence.
 - [x] Classify the originally supplied `skipped` messages against the supplied QEMU runtime evidence. The initrd/host boundary, host random-seed service, built-in module conditions, empty static module-load directories and host FUSE control mount are accounted for.
 - [ ] Capture the complete Buildroot/source/config/UKI/image manifest and hashes. The uploaded config hash does not prove it matches the running image byte-for-byte.
 - [ ] Reconcile the uploaded merged `.config` (previously reported with `CONFIG_PREEMPT_RT` unset) with the RT candidate: compare the exact kernel `.config` extracted from the built kernel/image with Buildroot fragment merge output and image/UKI hashes. The supplied RT runtime baseline reports `7.3.0-rc7-ovos-rt` / `PREEMPT_RT`, but it must be tied to the exact tested artifact.
@@ -597,7 +596,7 @@ No RT-specific policy tuning begins until the current build is reproducible enou
 
 ## 12.5 Phase 4 — service classes and fair-scheduler policy
 
-- [ ] Inventory actual production service units and map each one to its critical, interactive, AI or background workload role.
+- [ ] Inventory actual production service units and map ach one to its critical, interactive, AI or background workload role.
 - [ ] Define proposed `ovos-critical.slice`, `ovos-interactive.slice`, `ovos-ai.slice`, `ovos-background.slice` and a bounded recovery class where useful.
 - [ ] Enable and verify CPU/memory/task/I/O accounting before applying limits.
 - [ ] Add relative `CPUWeight=` values first; do not add hard quotas without evidence.
@@ -625,10 +624,12 @@ No RT-specific policy tuning begins until the current build is reproducible enou
 
 - [ ] Inspect the exact pinned `rpi-7.3.y` Kconfig for `CONFIG_ZSWAP`, `CONFIG_ZSWAP_DEFAULT_ON`, compressor support and `CONFIG_ZSWAP_SHRINKER_DEFAULT_ON`; verify dependencies and the effective merged config.
 - [ ] Enable zswap without adding zram as a competing swap tier.
-- [ ] Start with `zswap.max_pool_percent=15` and `zswap.accept_threshold_percent=90`; test 10%, 15% and 20% pool caps before selecting a production value.
+- [x] Record the current QEMU zswap settings: enabled `Y`, compressor `lz4`, `max_pool_percent=20`, `accept_threshold_percent=90`, `shrinker_enabled=N`. These are prototype observations, not accepted production settings.
+- [ ] Compare 10%, 15% and 20% pool caps under a bounded, repeatable workload before selecting a production value.
 - [ ] Test the pressure-aware zswap shrinker where the target branch supports it; confirm pages can be reclaimed before the static pool cap is hit.
 - [ ] Retain the 1 GiB `30-swap.conf` backing partition for the first comparison. Do not resize based on wear assumptions alone.
-- [ ] Design and test encrypted/ephemeral backing swap before production; ensure the raw GPT partition cannot be activated as plaintext swap alongside its encrypted mapping. Reconcile `Format=swap`, crypttab generation, GPT auto-discovery, first-boot setup and factory reset before changing repart definitions.
+- [x] Implement and QEMU-test the per-boot encrypted backing-swap prototype: raw GPT backing partition, randomized dm-crypt mapping, swap formatted on the mapper; activation/reboot/stop/restart pass and only the mapper appears in `/proc/swaps`.
+- [ ] Test failure/partial activation, first-boot/repart interaction, factory reset and physical-target behavior; ensure the raw partition can never be activated as plaintext swap alongside the mapper. The current setup uses a source-controlled service; do not assume `/etc/crypttab` is present in the `/usr`-only factory image.
 - [ ] Record `/proc/vmstat`, zswap counters, per-cgroup `memory.stat`, `memory.events`, PSI, swap occupancy and block-device write deltas where supported.
 - [ ] Compare disk-swap-only baseline with zswap/shrinker variants, including realistic OVOS bursts, incompressible data, memory pressure and swap-in/out churn.
 - [ ] Correlate disk writes and CPU cost with wake/audio p95/p99/p99.9, XRUNs, thermal state, systemd-oomd response and service recovery.
@@ -752,7 +753,7 @@ KRT is not complete until all apply:
 
 ## 13.5 Portable Service and extension image hardening
 
-See [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md) for the full design contract and acceptance matrix.
+See [`TODO/SYSTEMD-SERVICE-HARDENING.md`](TODO/SYSTEMD-SERVICE-HARDENING.md) for the full design contract and acceptance matrix.
 
 - [ ] Define a per-service hardening manifest schema and retain the manifest as a build/release artifact.
 - [ ] Pin the target systemd version and confirm each selected directive is available and effective in that build.
@@ -775,13 +776,13 @@ See [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md) for the full 
 
 ### 13.6 Article-informed controls and source-controlled enforcement
 
-The supplied Starkzarn Linux hardening checklist has been reviewed and mapped into `SYSTEMD-SERVICE-HARDENING.md`. The following tasks make the useful additions explicit without copying its Podman-specific example or weakening restrictions unintentionally.
+The supplied Starkzarn Linux hardening checklist has been reviewed and mapped into `TODO/SYSTEMD-SERVICE-HARDENING.md`. The following tasks make the useful additions explicit without copying its Podman-specific example or weakening restrictions unintentionally.
 
 - [ ] Keep all hardening units/drop-ins in source control and generate them through Buildroot/br2-external or project overlays; use live `systemctl edit` only for experiments whose result is committed back to source.
 - [ ] Test `PrivateIPC=yes` for services that do not need shared SysV IPC/POSIX message queues; do not mistake it for `AF_UNIX` socket access control.
 - [ ] Evaluate `RestrictNamespaces=`, `PrivateUsers=` and `ProcSubset=pid` per service; check user namespace support and `/proc` API dependencies.
 - [ ] Evaluate `InaccessiblePaths=`, `NoExecPaths=`, `ReadOnlyPaths=` and `TemporaryFileSystem=` only where the required files, sockets and libraries are understood.
-- [ ] Evaluate `IPAddressAllow=`, `IPAddressDeny=`, `RestrictNetworkInterfaces=` and `SocketBindAllow=` for network-facing services when the target kernel's cgroup-BPF hooks support them. Test socket activation, DNS, loopback, network failover and the selected physical/internal network split.
+- [ ] Evaluate `IPAddressAllow=`, `PAddressDeny=`, `RestrictNetworkInterfaces=` and `SocketBindAllow=` for network-facing services when the target kernel's cgroup-BPF hooks support them. Test socket activation, DNS, loopback, network failover and the selected physical/internal network split.
 - [ ] Evaluate `RestrictFileSystems=` only after confirming the target's required BPF-LSM/cgroup support and filesystem operations.
 - [ ] Keep `AppArmorProfile=` optional/deferred until AppArmor is enabled in the kernel, profiles are shipped and loaded, and negative tests prove enforcement.
 - [ ] Provide a controlled diagnostic build/profile for syscall-denial troubleshooting; validate `SystemCallLog=`/journald and whether audit/SECCOMP records are available. Do not add auditd to the production image only for troubleshooting.
@@ -825,7 +826,7 @@ The supplied Starkzarn Linux hardening checklist has been reviewed and mapped in
 ## 15.0 Accepted architecture decisions — 2026-10-20
 
 - **A2:** Layer 2 Runtime and Layer 3 service artefacts use raw EROFS + Verity images; directory trees may be build intermediates but are not the chosen production distribution format.
-- **B2 + partition layout (accepted 2026-10-21):** `systemd-sysupdate` is the seed installer. The mkosi factory image contains the 512 MiB ESP, XBOOTLDR, populated `OVOS-SEED`, `usr-A` and matching `usr-verity-A`. The initial UKI is stored on XBOOTLDR; the ESP carries the minimal firmware boot chain. First-boot `systemd-repart`, using immutable `/usr/lib/repart.d`, creates `usr-B`, `usr-verity-B`, `/var`, `/home` and other configured state partitions. The `OVOS-SEED` build-only source must not leak into Host `/usr` or unrelated partitions. Verify signed manifest/digests and define recovery for an invalid existing seed. Host A/B update/rollback remains an implementation gate.
+- **B2 + partition layout (accepted 2026-10-21):** `systemd-sysupdate` is the selected seed installer. The mkosi factory image contains the 512 MiB ESP, XBOOTLDR, the `OVOS-SEED` partition, populated `usr-A` and matching `usr-verity-A`; the initial UKI is stored on XBOOTLDR and the ESP carries the minimal firmware boot chain. Bootstrap artifacts are not bundled into the factory image. First-boot `systemd-repart`, using immutable `/usr/lib/repart.d`, creates `usr-B`, `usr-verity-B`, the root Btrfs partition, `/home` and other configured GPT state partitions; first-boot setup creates `/var` as a subvolume within root. Obtaining/populating the seed contents, signed manifest/digest verification, retry and recovery remain open gates. Do not assume `CopyFiles=` can populate the already-existing `OVOS-SEED` partition. Host A/B update/rollback remains an implementation gate.
 - **C1:** initially update the UKI and matching immutable `/usr`/Verity as one versioned release cohort, using A/B instances for both.
 - **C2/C3:** independent Runtime/service/extension update policy remains a later implementation-design task.
 - **D1:** the existing machine-profile-driven systemd generator remains authoritative for audio profile selection. Sysext/confext may supply optional machine-specific host additions without replacing the generator.
@@ -836,20 +837,20 @@ The supplied Starkzarn Linux hardening checklist has been reviewed and mapped in
 - [ ] Freeze the exact systemd/mkosi/repart revisions and validate raw EROFS + Verity image creation for Runtime, service and optional host-add-on artefacts.
 - [ ] Resolve the systemd 262 `portablectl(8)` versus upstream `PORTABLE_SERVICES.md` raw-image wording difference; prove whether production Portable Service DDIs require a GPT data partition plus matching Verity partition(s), including exact partition types, image-policy and signature requirements. Do not assume a naked EROFS `.raw` is sufficient.
 - [x] Select dedicated `OVOS-SEED` GPT partition as the preferred permanent seed destination; `/boot/ovos-artifacts` is not the permanent store.
-- [ ] Decide whether to accept the engineering recommendation to factory-populate `OVOS-SEED` as the one partition-lifecycle exception. This avoids the need to fit seed files on the existing 512 MiB ESP and avoids an initrd ESP source mount, but changes the current all-other-partitions-first-boot rule.
-- [ ] If strict first-boot creation is retained instead, follow [`ovos-image-update-examples/tests/ESP-SEED-CAPACITY-GATE.md`](ovos-image-update-examples/tests/ESP-SEED-CAPACITY-GATE.md) to measure the actual 512 MiB FAT ESP with firmware/EDK2/systemd-boot/bootstrap UKI and compressed seed bundle, including an approved free-space reserve.
-- [ ] For the factory-populated candidate, prove the assembly-only seed source is copied into `OVOS-SEED` but not leaked into Host `/usr` or another partition.
-- [ ] For the ESP-staging alternative, prove initrd mount ordering and `CopyFiles=` source visibility in the actual `systemd-repart --root=/sysroot` namespace.
-- [ ] Prove idempotent retry: `CopyFiles=` only populates newly created partitions and will not refresh an already existing `OVOS-SEED`; define an explicit recovery/replacement path for a corrupt existing seed.
-- [ ] Remove temporary ESP staging only after the dedicated seed is verified and the complete seed transaction has succeeded; preserve it after failure when that alternative is selected.
-- [ ] Define local `systemd-sysupdate` source transfers with independent sysupdate components for independently versioned Runtime/services; install Portable Service images in encrypted `/var/lib/portables/` and host extension candidates in private encrypted `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/`.
+- [x] Keep the dedicated `OVOS-SEED` GPT partition in the factory-image layout; `/boot/ovos-artifacts` is not the selected permanent seed store.
+- [x] Keep bootstrap artifact payloads out of the generic factory image; the factory image creates the destination partition, not the payload source.
+- [ ] Design the approved way to acquire and populate `OVOS-SEED` after first boot (for example, signed network/recovery acquisition or another explicitly approved source) without embedding bootstrap artifacts in the factory image, immutable `/usr`, ESP or XBOOTLDR.
+- [ ] Define how the existing `OVOS-SEED` filesystem is populated safely and idempotently; do not assume `CopyFiles=` can fill a partition that already exists.
+- [ ] Verify a signed local bootstrap manifest and every artifact digest before `systemd-sysupdate` installs anything; define invalid-seed retry/replacement and factory-reset recovery.
+- [ ] Test that the selected initial UKI is loaded from factory-created XBOOTLDR; no temporary ESP UKI or migration step is part of the chosen design.
+- [ ] Define local `systemd-sysupdate` source transfers with independent sysupdate components for independently versioned Runtime/services; install Portable Service images in `/var/lib/portables/` on the persistent root (target LUKS2 boundary blocked pending unattended unlock/recovery) and host extension candidates in private `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/` (target LUKS2 root boundary blocked pending unattended unlock/recovery).
 - [ ] Verify signed local `bootstrap-manifest.json`, every digest, image type, ABI/compatibility metadata and Verity policy before allowing sysupdate to install local seed content.
 - [ ] Preserve each seed artifact's own version in its sysupdate filename; use the signed bootstrap manifest to bind the compatible initial set, not a synthetic common version for independent Runtime/service resources.
 - [ ] Store versioned sysext/confext candidates in private `/var/lib/ovos/*-store/` directories; ensure only one selected active file per extension is visible in `/var/lib/extensions/` or `/var/lib/confexts/`. Do not assume `Verify=` authenticates local source directories; it authenticates signed remote SHA256SUMS manifests for URL sources.
-- [ ] Ensure seed service waits for correct `/var` mount/unlock and passes the machine-ID/DDI identity gate; fail closed for missing, foreign or invalid `/var`.
+- [ ] Ensure seed service waits for persistent root and validated `/var` subvolume; fail closed for missing/unexpected subvolume or failed machine-ID/repart checks. Root unlock remains deferred until unattended unlocking/recovery is solved; seed payload source/population must be separately accepted.
 - [ ] Make first boot idempotent and ensure a normal reboot cannot overwrite a newer installed version with the seed copy.
 - [ ] Define whether seeds are retained or removed only after a supported recovery, network reacquisition and factory-reset design exists.
-- [ ] Size the system for ESP (existing 512 MiB, with only firmware boot chain on ESP), XBOOTLDR (UKI retention), `OVOS-SEED`, populated A `/usr`/Verity plus first-boot-created B `/usr`/Verity, encrypted `/var`/`/home`, installed Runtime/service versions and update staging space.
+- [ ] Size the system for ESP (existing 512 MiB, with only firmware boot chain on ESP), XBOOTLDR (UKI retention), `OVOS-SEED`, populated A `/usr`/Verity plus first-boot-created B `/usr`/Verity, persistent root (with `/var` subvolume), separate `/home`, swap, installed Runtime/service versions and update staging space. LUKS2 remains a blocked target policy until unattended unlock/recovery is accepted.
 - [ ] Test first boot, second boot, offline recovery, factory reset, interrupted install, invalid signature, disk-full, wrong ABI and rollback.
 
 ## 15.1 Base image updates
@@ -866,7 +867,7 @@ The supplied Starkzarn Linux hardening checklist has been reviewed and mapped in
 
 ## 15.2 Runtime / service updates
 
-- [ ] Store installed Portable Service images under encrypted `/var/lib/portables/`; retain versioned sysext/confext images under private encrypted `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/`. Expose only one selected active extension per identity in `/var/lib/extensions/` or `/var/lib/confexts/`. Revisit a separate encrypted content DDI only with evidence.
+- [ ] Store installed Portable Service images under `/var/lib/portables/`; retain versioned sysext/confext images under private `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/`. These paths are intended to be protected by the target LUKS2 root boundary, but production root/home encryption remains blocked until unattended unlock and recovery are designed and tested. Expose only one selected active extension per identity in `/var/lib/extensions/` or `/var/lib/confexts/`. Revisit a separate encrypted content DDI only with evidence.
 - [ ] Update Layer 2 Runtime independently without rebuilding or replacing Layer 1.
 - [ ] Update a Layer 3 Portable Service independently without rebuilding the Runtime when its declared ABI remains compatible.
 - [ ] Reject or hold back a service update when its Runtime ABI contract is not satisfied.
@@ -915,7 +916,7 @@ The supplied Starkzarn Linux hardening checklist has been reviewed and mapped in
 - [ ] Treat explicit cluster-size tuning and per-file compression hints as custom-path experiments, not direct `repart.d` toggles.
 - [ ] Initrd: existing Zstandard settings and LZ4 alternative where supported; record compressed cpio/UKI size and repeated physical RPi4 boot timings.
 - [ ] Native ARM64 codec microbenchmarks as supporting evidence only; do not substitute `lzbench` throughput for cold/warm small-file, EROFS/Verity, Btrfs I/O or boot measurements.
-- [ ] Benchmark Btrfs `/`, `/var`, and `/home` independently: no compression, LZO, `zstd:-5` (if supported), `zstd:1`, and `zstd:3`; expand to zlib or higher Zstandard only if initial evidence justifies it.
+- [ ] Benchmark Btrfs root `/` (containing the `/var` subvolume) and separate `/home` independently: no compression, LZO, `zstd:-5` (if supported), `zstd:1`, and `zstd:3`. Measure `/var` workloads separately but do not treat `/var` as an independent partition; expand candidates only if initial evidence justifies it.
 - [ ] Prove the difference between mkfs-time Btrfs compression (`systemd-repart Compression=` with populated `CopyFiles=` input) and runtime compression mount options. Record exact `mkfs.btrfs` command and effective runtime options.
 - [ ] Measure Btrfs logical/physical size, compression ratio, metadata overhead, random and sequential reads/writes, small writes, `fsync`, CPU time, I/O latency, and audio/wake impact on physical RPi4; repeat SD and USB separately.
 - [ ] Ensure each candidate's test data was written under that candidate's policy; changing mount options alone does not recompress existing extents.
@@ -958,7 +959,7 @@ The supplied Starkzarn Linux hardening checklist has been reviewed and mapped in
 
 - [ ] Runtime ABI documented.
 - [ ] Runtime representation selected experimentally.
-- [ ] At least one Portable Service in production path.
+- [ ] At least oe Portable Service in production path.
 - [ ] Service sandboxing validated.
 - [ ] Service update/rollback validated.
 
@@ -997,7 +998,6 @@ These are the items that require a conscious final selection or prototype result
 
 **Current:** root-capable admin process is transitional.  
 **Required before:** production security freeze.
-
 ## AD-11 — TPM2 measured boot / attestation
 
 **Current:** measured oot/attestation is deferred until the signed Secure Boot + Verity chain is proven. This is separate from the unresolved choice of hardware used to unlock encrypted data volumes.  
@@ -1024,11 +1024,11 @@ These are the items that require a conscious final selection or prototype result
 
 ## AD-16 — Data-at-rest encryption policy
 
-**Decision:** persistent confidential data is targeted for per-device LUKS2 encryption (`/var`, `/home`, and the ultimately selected Portable Service storage). Keep ESP/boot artifacts readable and secret-free; protect immutable Host `/usr` with signed boot + dm-verity instead of default LUKS. Generic release images must not ship shared production data keys. The policy is accepted; unlock/provisioning, key rotation, recovery and measured performance are not yet implemented.
+**Decision:** persistent confidential data is targeted for per-device LUKS2 encryption on root `/` (thereby covering `/etc` and the `/var` subvolume) and independent `/home`; installed Portable Service storage under `/var/lib` would be covered by root encryption. Keep ESP/boot artifacts readable and secret-free; protect immutable Host `/usr` with signed boot + dm-verity instead of default LUKS. Generic release images must not ship shared production data keys. The policy is accepted; production implementation is blocked until unattended unlock, provisioning and recovery have been designed and tested.
 
 ## AD-17 — Portable Service storage boundary
 
-**Open:** choose a dedicated `OVOS-CONTENT` DDI or store Runtime/service images under encrypted `/var`. Compare update/rollback lifecycle, filesystem ownership, integrity verification, first-boot setup, recovery and partition-sizing implications.
+**Open:** choose a dedicated `OVOS-CONTENT` DDI or store Runtime/service images under `/var/lib` on the persistent root filesystem. Root + `/var` encryption remains blocked pending a fully unattended unlock/recovery design. Compare update/rollback lifecycle, filesystem ownership, integrity verification, first-boot setup, recovery and partition-sizing implications.
 
 ## AD-18 — Device-bound encrypted-volume unlock
 
@@ -1043,9 +1043,9 @@ These are the items that require a conscious final selection or prototype result
 
 ## AD-20 — zswap and backing swap
 
-**Decision direction:** use kernel zswap as the compressed RAM tier ahead of disk-backed swap; do not make zram-plus-disk-swap the default. Begin experiments at a 15% pool cap with 90% acceptance hysteresis, test 10% and 20%, and enable the pressure-aware zswap shrinker if it exists in the pinned kernel branch and passes pressure/reclaim tests. Preserve the current 1 GiB backing partition as a baseline until usage and write counts justify resizing. Production backing swap must not persist plaintext memory; evaluate per-boot randomized dm-crypt swap and prove the raw partition cannot be activated directly.
+**Decision direction:** use kernel zswap as the compressed RAM tier ahead of disk-backed swap; do not make zram-plus-disk-swap the default. The current QEMU runtime reports a 20% pool cap, 90% acceptance threshold and disabled shrinker. Treat these as prototype observations; benchmark 10%, 15% and 20%, and enable the pressure-aware shrinker only if supported by the pinned kernel and validated under bounded pressure/reclaim tests. Preserve the current 1 GiB backing partition as a baseline until usage and write counts justify resizing. Production backing swap must not persist plaintext memory; evaluate per-boot randomized dm-crypt swap and prove the raw partition cannot be activated directly.
 
-**Open:** exact kernel symbols/compressor, pool cap, shrinker behaviour, encrypted swap integration with `systemd-repart`/`crypttab`/GPT auto-discovery, and performance/long-duration results.
+**Open:** exact kernel symbols/compressor and production cap, shrinker behaviour, failure/recovery and factory-reset cases for the source-controlled encrypted-swap service, GPT/repart interaction, and performance/long-duration results. The current QEMU prototype passes activation, reboot, stop and restart. Zswap page storage has been observed, but reduced block-device writes have not been demonstrated.
 
 ## AD-21 — Artifact-specific compression
 
@@ -1139,7 +1139,7 @@ The project needs a single release manifest that ties together source revisions,
 
 ### Factory reset / device lifecycle
 
-The `/var`/machine-id research identifies factory reset as a test case; it should become a defined product operation with explicit semantics for credentials, logs, pairing, cached models and hardware identity.
+The first-boot machine-ID/root-state research identifies factory reset as a test case; it should become a defined product operation with explicit semantics for credentials, logs, pairing, cached models and hardware identity.
 
 ### Hardware security lifecycle
 
@@ -1165,11 +1165,11 @@ These are architecture-policy decisions, not implementation-complete checkboxes.
 
 ## Open implementation work
 
-- [ ] Prototype encrypted `/var` against the machine-ID/DDI lifecycle and initrd handoff.
-- [ ] Select/test LUKS2 volume format, cipher and options on actual RPi4 storage.
+- [ ] Keep production LUKS2 for root + `/var` and independent `/home` blocked until unattended per-device unlock, recovery and provisioning are designed and tested. Do not use manual password entry as the normal boot route.
+- [ ] After the unattended unlock/recovery design gate passes, select/test LUKS2 format, cipher and options on actual RPi4 storage.
 - [ ] Compare Raspberry Pi Secure Boot Provisioner/device-unique OTP-secret provisioning with a systemd/cryptsetup TPM2 option; do not assume the stock Pi bootflow integrates with EDK2/UEFI/UKI.
 - [ ] Define per-device provisioning, recovery key custody, key rotation, revocation and factory-reset semantics.
-- [ ] Select dedicated `OVOS-CONTENT` DDI versus storing portable images under encrypted `/var`.
+- [ ] Once root encryption passes the unattended unlock/recovery gate, decide whether installed images stay under `/var/lib` or require a dedicated `OVOS-CONTENT` DDI.
 - [ ] Validate mkosi custom repart definitions for Portable Service/extension images with the project systemd version and PR #4484 support.
 - [ ] Ensure dm-verity metadata/signatures still validate when the selected encryption layout is used.
 - [ ] Test cold boot, reboot, unlock failure, absent hardware/token, corrupted header, update/rollback, factory reset and cloned images.
@@ -1180,16 +1180,16 @@ These are architecture-policy decisions, not implementation-complete checkboxes.
 ### M13 acceptance
 
 - [ ] Unique device unlock material is provisioned and is never distributed in a generic release image.
-- [ ] `/var` and `/home` (and selected Portable Service storage) are encrypted and recoverable under the documented policy.
+- [ ] Root (including `/etc` and the `/var` subvolume) and `/home`, plus the selected Portable Service storage boundary, are encrypted and recoverable after the unattended unlock/recovery gate passes.
 - [ ] Boot/update/rollback/recovery/factory-reset behaviour is repeatable on target hardware.
-- [ ] The solution is compatible with the signed boot chain, Verity, `/var` machine-ID discovery and image-update architecture.
+- [ ] The solution is compatible with the signed boot chain, Verity, first-boot machine-ID persistence, root-repart idempotence and image-update architecture.
 - [ ] Performance and audio-latency acceptance tests pass on the target storage medium.
 
 ---
 
 # 21. Roadmap completion criteria
 
-Detailed data-at-rest encryption policy and M13 acceptance tests are maintained in [`ENCRYPTION.md`](ENCRYPTION.md). Swap/zswap configuration and measurement are specified in [`PERFORMANCE.md`](PERFORMANCE.md) under section 12. The boot-log investigation that precedes kernel configuration work is tracked in [`KERNEL-BOOT-DMESG.md`](KERNEL-BOOT-DMESG.md).
+Detailed data-at-rest encryption policy and M13 acceptance tests are maintained in [`ENCRYPTION.md`](ENCRYPTION.md). Swap/zswap configuration and measurement are specifie in [`PERFORMANCE.md`](PERFORMANCE.md) under section 12. For KRT, retain kernel boot diagnostics with the exact Buildroot source, merged configuration, UKI and image manifest; raw boot logs are evidence, not a substitute for reproducible artifact provenance.
 
 The roadmap is complete only when all of the following are proven on supported hardware:
 
@@ -1219,3 +1219,4 @@ The roadmap is complete only when all of the following are proven on supported h
 The following older attachments were reviewed and their still-valid findings were checked against the canonical documents: `OVOS-Architecture-Research-Baseline-v3.3.md`, `OVOS-Architecture-GAP-Analysis-v3.3-Implementation-Baseline.md`, `OVOS-systemd-immutable-service-architecture-research.md`, `OVOS-systemd-security-profiles-plan.md`, `OVOS-hardware-abstraction-plan.md`, `OVOS-architecture-package-minimisation.md`, `OVOS-Userspace-Performance-Memory-Safety-Research-2026.md`, `OVOS-Userspace-Source-Changes-2026.md`, `OVOS-Userspace-Benchmark-Matrix-2026.md` and `OVOS-Linux-7.3-PREEMPT-RT-Resource-Management-Plan.md`.
 
 Durable items now reflected in the canonical set include: hardware-profile schema/identification/role/readiness; explicit low-memory-vs-process-isolated skill trade-offs; production prohibition on runtime package installation; artifact-level SBOM/provenance/signature and ABI manifests; first-boot seed and local-source signature gates; UKI+`/usr` cohort A/B; and distinct systemd-sysupdate component/feature semantics. The September GAP report's repository-specific implementation status is historical and must not overwrite this roadmap's newer evidence snapshot. Proposed source snippets and package replacements remain candidates until the current Buildoot revision, active config and actual final rootfs prove them safe.
+

@@ -4,8 +4,8 @@
 **Status:** RESEARCH — artifact-specific policy proposed; Raspberry Pi 4 measurements remain open  
 **Primary target:** Raspberry Pi 4 / BCM2711, aarch64 / Cortex-A72  
 **Build/runtime:** Buildroot + br2-external → mkosi/systemd-repart → Linux/systemd  
-**Scope:** Immutable EROFS `/usr`; Btrfs `/`, `/var`, and `/home`; initrd/UKI boot artifacts; Runtime and Portable Service artifacts; distribution/update archives; and the separate zswap memory-compression path  
-**Reviewed:** 2026-10-20 (independent upstream validation; current OVOS runtime/build configuration still requires local evidence)  
+**Scope:** Immutable EROFS `/usr`; the persistent root Btrfs filesystem (`/`, including the `/var` subvolume) and the separate Btrfs `/home` filesystem; initrd/UKI boot artifacts; Runtime and Portable Service artifacts; distribution/update archives; and the separate zswap memory-compression path  
+**Reviewed:** 2026-10-30 (storage-topology and Btrfs benchmark scope reconciled with the current `work/f05-storage-implementation` branch)  
 **Related documents:** README.md, ARCHITECTURE.md, ROADMAP.md, PERFORMANCE.md, SECURITY.md, ENCRYPTION.md
 
 ---
@@ -51,7 +51,9 @@ Do not vary codec, cluster size, fragments, ztailpacking, metadata compression, 
 
 ## 2. Proposed policy
 
-The storage stack contains two distinct filesystem compression domains: EROFS for immutable `/usr`, and Btrfs for the writable `/`, `/var`, and `/home` partitions. They must not share a single “winning codec” decision. EROFS is principally a read/decompression and small-file random-access question; Btrfs adds ongoing write-side CPU/latency, file updates, COW, checksums, metadata overhead and persistent-state behaviour.
+The storage stack contains two distinct filesystem compression domains: EROFS for immutable `/usr`, and Btrfs for writable storage. The Btrfs domain consists of the persistent root filesystem mounted at `/` (which contains `/etc` and the `/var` subvolume) and a separate Btrfs filesystem mounted at `/home`. `/var` is **not** a separate GPT partition or Btrfs filesystem. Consequently, the root filesystem's Btrfs mount-level compression policy is shared by `/` and `/var`; `/var` cannot be assigned a different `compress=` mount option from the root subvolume. The separate `/home` filesystem can have its own compression policy.
+
+EROFS is principally a read/decompression and small-file random-access question. Btrfs adds ongoing write-side CPU/latency, file updates, COW, checksums, metadata overhead and persistent-state behaviour. Benchmark the `/var` workload separately from other root workloads, but do not treat that workload separation as an independently selectable subvolume mount policy.
 
 ### 2.1 Immutable Host `/usr` — EROFS and small/random reads
 
@@ -69,9 +71,9 @@ Use the default physical cluster (typically 4 KiB for this target) for the first
 
 This is a candidate policy, not an accepted production codec decision. The final choice must account for the complete stack, including the actual storage device, page cache, EROFS metadata, dm-verity verification, cold service start and steady-state cache behaviour.
 
-### 2.2 Writable Btrfs partitions — `/`, `/var`, and `/home`
+### 2.2 Writable Btrfs storage — persistent root (`/`, including `/var`) and separate `/home`
 
-Treat Btrfs compression as a first-class benchmark track alongside EROFS. The current architecture uses separate Btrfs partitions for `/`, `/var`, and `/home`; their workloads differ enough that one mount policy should not be assumed optimal for all three. `/usr` remains the separate immutable EROFS workload.
+Treat Btrfs compression as a first-class benchmark track alongside EROFS. Benchmark the persistent root Btrfs filesystem and the separate `/home` Btrfs filesystem as two filesystem-level compression domains. The `/var` directory is a subvolume within the persistent root filesystem: measure its journal, database/state, cache and service-data workloads separately, but apply the same mount-level compression setting to `/` and `/var`. Do not create a separate `/var` compression candidate or claim that a distinct `/var` mount option overrides the root filesystem's Btrfs compression setting.
 
 #### What upstream documents
 
@@ -88,15 +90,19 @@ These are candidate capabilities, not a claim that every option is enabled in th
 
 #### Critical distinction: image-population compression versus runtime compression
 
-`systemd-repart` documents `Compression=` and `CompressionLevel=` for Btrfs as well as EROFS. In the current systemd implementation, Btrfs formatting passes `--compress` to `mkfs.btrfs` only when a root directory is being populated (`CopyFiles=`/root input). If no files are copied during formatting, the compression setting is ignored. `mkfs.btrfs --compress` therefore governs initial image population; it does **not by itself prove** that later writes to `/`, `/var`, or `/home` will be compressed.
+`systemd-repart` documents `Compression=` and `CompressionLevel=` for Btrfs as well as EROFS. In the current systemd implementation, Btrfs formatting passes `--compress` to `mkfs.btrfs` only when a root directory is being populated (`CopyFiles=`/root input). If no files are copied during formatting, the compression setting is ignored. `mkfs.btrfs --compress` therefore governs initial image population; it does **not by itself prove** that later writes to the persistent root or `/home` will be compressed.
 
-Runtime write compression is controlled by the effective Btrfs mount options, for example `compress=zstd:1`, `compress=zstd:-5`, `compress=lzo`, or `compress=zlib:1`. The precise mechanism must fit the actual boot/mount architecture: root mount options may be supplied through the kernel command line/initrd path, while `/var` and `/home` may use generated fstab entries or explicit mount units. Do not assume that a repart `Compression=` value persists as a runtime mount policy. Verify the effective mount options on the booted target (`findmnt -no SOURCE,FSTYPE,OPTIONS / /var /home`) and verify actual on-disk compression with Btrfs inspection tools.
+Runtime write compression is controlled by the effective Btrfs mount options, for example `compress=zstd:1`, `compress=zstd:-5`, `compress=lzo`, or `compress=zlib:1`. The precise mechanism must fit the actual boot/mount architecture: root mount options may be supplied through the kernel command line/initrd path, while `/home` may use a generated fstab entry or explicit mount unit. Do not assume that a repart `Compression=` value persists as a runtime mount policy.
+
+**Important subvolume constraint:** Btrfs compression mount options are shared by all subvolume mounts belonging to the same Btrfs filesystem. The options selected for the first mounted subvolume take effect for that filesystem; a later mount of `/var` as another subvolume cannot establish an independent `compress=` policy. The root filesystem's effective compression setting therefore governs both `/` and `/var`. `/home`, being a separate Btrfs filesystem, can be configured and benchmarked independently. Verify filesystem identity as well as mount options on the booted target; do not interpret separate mount points as separate filesystems. Use `findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS / /var /home` and confirm that `/` and `/var` resolve to the same Btrfs filesystem while `/home` resolves to its own filesystem.
+
+Btrfs also supports persistent compression properties on individual inodes, but that is a narrower file-level mechanism, not a way to assign a separate subvolume-wide mount policy to `/var`. It should be considered only as a separately scoped experiment after the filesystem-level baseline is established; do not mix it into the initial codec matrix. The documented inode property does not provide a compression-level setting.
 
 Prefer normal `compress=` over `compress-force=` as the starting point. Btrfs heuristics can skip likely incompressible data; `compress-force` can waste CPU trying to compress already-compressed or incompressible files. Compression is incompatible with `nodatacow`/`nodatasum` behaviour for the affected data, so any special NOCOW policy for databases, VM images or write-heavy files must be treated as a separate design decision rather than combined blindly with compression.
 
 #### Initial codec/level matrix
 
-Start with a controlled, manageable matrix. Do not run every level `-15..15` first. Use identical content, partition sizing, mount flags except for the compression variable, kernel, toolchain and storage medium. Run each partition/workload separately and also run the combined realistic system workload.
+Start with a controlled, manageable matrix. Do not run every level `-15..15` first. Use identical content, equivalent filesystem sizing, mount flags except for the compression variable, kernel, toolchain and storage medium. Run the root and `/home` filesystem candidates independently. Within the root filesystem, measure `/var` workloads separately from other root workloads while keeping the same mount-level compression setting for both.
 
 | Variant | Runtime mount option | Purpose |
 |---|---|---|
@@ -108,29 +114,29 @@ Start with a controlled, manageable matrix. Do not run every level `-15..15` fir
 | B5 | `compress=zlib:1` | Low-level legacy/ratio comparison, only if built and useful |
 | B6 | `compress=zstd:6` | Optional size-oriented candidate, only if B1–B4 show enough headroom |
 
-Run the same matrix for initial image population only when it materially affects the pre-populated data. Record the actual `mkfs.btrfs` command and distinguish build-time compression ratio from the compression policy used for future writes. If `systemd-repart` invokes `mkfs.btrfs --compress` on a `CopyFiles=` source tree, record that level explicitly; do not infer it from a later mount option.
+Apply the matrix to the root Btrfs filesystem (thereby covering both `/` and `/var`) and separately to the `/home` Btrfs filesystem. Do not attempt to give `/var` a different mount-level compression option from `/`. Run the same matrix for initial image population only when it materially affects the pre-populated data. Record the actual `mkfs.btrfs` command and distinguish build-time compression ratio from the compression policy used for future writes. If `systemd-repart` invokes `mkfs.btrfs --compress` on a `CopyFiles=` source tree, record that level explicitly; do not infer it from a later mount option.
 
-#### Partition-specific workload hypotheses (not decisions)
+#### Filesystem and workload hypotheses (not decisions)
 
-- **`/` (writable root):** prioritise startup, package/update/maintenance operations, small config files, logs and service churn. Compare cold reads and write bursts. Keep the immutable `/usr` EROFS benchmark separate.
-- **`/var`:** prioritise write latency and sustained write load from journals, caches, databases/state, telemetry and service data. Measure p95/p99 write latency, CPU use, sync/flush time, physical bytes written and recovery after power interruption. Avoid assuming that the highest ratio is best for a continuously updated partition.
-- **`/home`:** prioritise capacity savings and interactive responsiveness for mixed user files. Use a representative mix including source/config/text, media, archives and already-compressed data. Compression should not waste CPU on incompressible content.
+- **Persistent root `/` (including `/var`):** the root filesystem has one shared mount-level compression policy. Prioritise startup, package/update/maintenance operations, small config files, logs and service churn. Benchmark general root activity and `/var` activity as separate workload classes, but do not describe them as independently configurable compression domains.
+- **`/var` workload within root:** prioritise write latency and sustained write load from journals, caches, databases/state, telemetry and service data. Measure p95/p99 write latency, CPU use, sync/flush time, physical bytes written and recovery after power interruption. These results inform the shared root-filesystem choice; they do not select a separate `/var` mount option.
+- **`/home` (separate Btrfs filesystem):** prioritise capacity savings and interactive responsiveness for mixed user files. Use a representative mix including source/config/text, media, archives and already-compressed data. Its filesystem-level compression policy can be selected independently of the root filesystem. Compression should not waste CPU on incompressible content.
 
 #### Measurements and acceptance
 
-For each variant and each partition, record:
+For each variant on each Btrfs filesystem, record:
 
 - used bytes and compression ratio for the same logical dataset; metadata/extent overhead and free-space behaviour;
 - cold and warm sequential read throughput, random/small-file open/read latency, and p50/p95/p99 where appropriate;
 - sequential write, small/random overwrite, create/rename/unlink, `fsync`/`fdatasync`, and sustained mixed read/write latency;
 - CPU time and utilisation attributable to compression/decompression, system responsiveness, memory/peak memory and thermal throttling;
 - physical storage bytes read/written, I/O queueing and latency on the actual SD/USB storage used for release testing;
-- startup, journal/log bursts, representative `/var` state updates, and audio/wake-word latency under contention;
+- startup and service activity, journal/log bursts, representative `/var` state updates, and audio/wake-word latency under contention;
 - correctness, checksums, reboot/power-loss recovery, Btrfs scrub/check behaviour and successful image provisioning.
 
-Use a fresh equivalent filesystem for each candidate or ensure the test data has been rewritten under that candidate's compression policy. Merely remounting an existing filesystem with a different `compress=` option does not recompress existing extents. Avoid running destructive tests against a device containing valuable data. Repeat tests enough to report variance, and keep temperatures, CPU governor, free space, storage media and workload fixed.
+Within the root filesystem, report `/var` workload measurements separately from other root activity so that its write-heavy behaviour is visible, while making clear that both use the same filesystem compression mount option. Use a fresh equivalent filesystem for each candidate or ensure the test data has been rewritten under that candidate's compression policy. Merely remounting an existing filesystem with a different `compress=` option does not recompress existing extents. Avoid running destructive tests against a device containing valuable data. Repeat tests enough to report variance, and keep temperatures, CPU governor, free space, storage media and workload fixed.
 
-**Initial hypothesis, not a decision:** begin with no compression, `lzo`, `zstd:-5`, `zstd:1`, and `zstd:3`. On an embedded Cortex-A72, the best default may be a fast Zstandard level or LZO rather than a high level; however, read-side decompression, actual data mix, storage bandwidth, and compression ratio can reverse that result. Keep `/`, `/var`, and `/home` policies independently configurable unless results demonstrate that one shared policy is best.
+**Initial hypothesis, not a decision:** begin with no compression, `lzo`, `zstd:-5`, `zstd:1`, and `zstd:3` on the root Btrfs filesystem (including `/var`) and on the separate `/home` filesystem. The best policy for the root filesystem must account for both general root activity and the write-heavy `/var` workload; `/home` can be evaluated independently. On an embedded Cortex-A72, the best default may be a fast Zstandard level or LZO rather than a high level; however, read-side decompression, actual data mix, storage bandwidth, and compression ratio can reverse that result.
 
 ### 2.3 Initrd/UKI — one compressed early-boot payload
 
@@ -180,7 +186,7 @@ A snapshot of selected rows from the README benchmark is below. The published `R
 | Codec / setting | Compression MB/s | Decompression MB/s | Compressed ratio (%) | Interpretation |
 |---|---:|---:|---:|---|
 | LZ4 1.10.0 default | 550 | 3,832 | 47.60 | Very fast decode; larger output |
-| LZ4HC 1.10.0 level 9 | 31.9 | 3,703 | 36.75 | Muc smaller output; similar decode throughput; slower build |
+| LZ4HC 1.10.0 level 9 | 31.9 | 3,703 | 36.75 | Much smaller output; similar decode throughput; slower build |
 | LZ4HC 1.10.0 level 12 | 10.4 | 3,813 | 36.45 | Only 0.30 percentage points smaller than level 9 in this corpus, at much lower build throughput |
 | Zstandard 1.5.7 `--fast --1` | 453 | 1,707 | 41.01 | Fast mode; larger output than normal zstd level 1 |
 | Zstandard 1.5.7 level 1 | 411 | 1,351 | 34.53 | Good ratio; slower decode than LZ4 in this test |
@@ -197,7 +203,7 @@ A snapshot of selected rows from the README benchmark is below. The published `R
 4. This is an in-memory test of a large tarred corpus on a high-end x86-64 CPU. It does not measure filesystem metadata lookup, the open/stat/exec path for many small files, cold/warm page-cache effects, dm-verity, bootloader read speed or kernel initrd extraction. The numbers cannot be used as OVOS acceptance evidence.
 5. `lzbench` supports ARM64 builds, but an ARM64 build capability is not the same thing as a published Raspberry Pi 4 result. Build/run it on the target (or use an equivalent native ARM64 test environment) before using it as target-specific evidence.
 
-Independent upstream references (accessed 2026-10-18): [systemd-repart Compression=/CompressionLevel= documentation](https://www.freedesktop.org/software/systemd/man/262/repart.d.html), [systemd mkfs implementation showing `-z` construction](https://github.com/systemd/systemd/blob/main/src/shared/mkfs-util.c), [EROFS mkfs options](https://erofs.docs.kernel.org/en/latest/mkfs.html), [EROFS random-access and cluster-size guidance](https://erofs.docs.kernel.org/en/latest/faq.html), [Linux EROFS codec support](https://www.kernel.org/doc/html/latest/filesystems/erofs.html), [current erofs-utils `--compress-hints` documentation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/xiang/erofs-utils/%2B/88fc3faa57f711e3900db0692489552c4883212c/man/mkfs.erofs.1), [lzbench README](https://github.com/inikep/lzbench/blob/master/README.md), and [Linux initramfs compression configuration](https://github.com/torvalds/linux/blob/master/usr/Kconfig). For Btrfs, see the [upstream compression guide](https://btrfs.readthedocs.io/en/latest/Compression.html), [mount options](https://btrfs.readthedocs.io/en/latest/ch-mount-options.html), [mkfs.btrfs compression documentation](https://btrfs.readthedocs.io/en/latest/mkfs.btrfs.html), [systemd-repart compression settings](https://www.freedesktop.org/software/systemd/man/262/repart.d.html), and [systemd Btrfs mkfs argument construction](https://github.com/systemd/systemd/blob/main/src/shared/mkfs-util.c). The historical OVOS Buildroot commit is not used as evidence for current capabilities. Pin the actual deployed revisions and versions in the experiment report.
+Independent upstream references (accessed 2026-10-18): [systemd-repart Compression=/CompressionLevel= documentation](https://www.freedesktop.org/software/systemd/man/262/repart.d.html), [systemd mkfs implementation showing `-z` construction](https://github.com/systemd/systemd/blob/main/src/shared/mkfs-util.c), [EROFS mkfs options](https://erofs.docs.kernel.org/en/latest/mkfs.html), [EROFS random-access and cluster-size guidance](https://erofs.docs.kernel.org/en/latest/faq.html), [Linux EROFS codec support](https://www.kernel.org/doc/html/latest/filesystems/erofs.html), [current erofs-utils `--compress-hints` documentation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/xiang/erofs-utils/%2B/88fc3faa57f711e3900db0692489552c4883212c/man/mkfs.erofs.1), [lzbench README](https://github.com/inikep/lzbench/blob/master/README.md), and [Linux initramfs compression configuration](https://github.com/torvalds/linux/blob/master/usr/Kconfig). For Btrfs, see the [upstream compression guide](https://btrfs.readthedocs.io/en/latest/Compression.html), [mount options](https://btrfs.readthedocs.io/en/latest/ch-mount-options.html), [subvolume mount-option behaviour](https://btrfs.readthedocs.io/en/latest/Subvolumes.html), [inode compression properties](https://btrfs.readthedocs.io/en/latest/btrfs-property.html), [mkfs.btrfs compression documentation](https://btrfs.readthedocs.io/en/latest/mkfs.btrfs.html), [systemd-repart compression settings](https://www.freedesktop.org/software/systemd/man/262/repart.d.html), and [systemd Btrfs mkfs argument construction](https://github.com/systemd/systemd/blob/main/src/shared/mkfs-util.c). The historical OVOS Buildroot commit is not used as evidence for current capabilities. Pin the actual deployed revisions and versions in the experiment report.
 
 ## 4. Measurement programme
 
@@ -212,10 +218,10 @@ For each run, record:
 - source-tree/rootfs manifest and file count;
 - final EROFS, initrd, UKI and full-disk-image byte sizes and SHA-256 hashes;
 - physical RPi4 model/RAM, storage medium and interface (test SD and USB separately), firmware, cooling/thermal state and CPU governor;
-- for Btrfs: exact `mkfs.btrfs`/`btrfs-progs` version, effective mount options for `/`, `/var`, `/home`, compression level, whether compression applies only during image population or also at runtime, and the dataset rewrite method;
+- for Btrfs: exact `mkfs.btrfs`/`btrfs-progs` version, effective mount options for the root filesystem (including `/var`) and `/home`, compression level, filesystem identity/UUID for `/`, `/var` and `/home`, whether compression applies only during image population or also at runtime, and the dataset rewrite method;
 - whether the cache was cold or warm and how that state was produced.
 
-Do not compare images built from different contents, kernel configs, verity states, image partition sizes or storage media and then attribute the difference to compression.
+Do not compare images built from different contents, kernel configs, verity states, filesystem sizing or storage media and then attribute the difference to compression.
 
 ### 4.2 EROFS candidates
 
@@ -266,7 +272,7 @@ Compare end-to-end boot outcomes. A synthetic decompressor benchmark is a suppor
 
 ### 4.5 Btrfs benchmark
 
-Use the Btrfs matrix in §2.2. Test `/`, `/var`, and `/home` independently because their access patterns differ, then run a combined workload. Keep compression as the only changed variable for each A/B comparison. Verify both the populated image and runtime mount options; the build-time `Compression=` setting is not evidence of runtime compression. Use `compsize` where available plus `btrfs filesystem usage`/`du` and I/O counters to distinguish logical size, compressed data, metadata and physical writes. Ensure test data is rewritten under each variant. Include the actual application workload and storage device; generic codec throughput alone is insufficient.
+Use the Btrfs matrix in §2.2. Test the persistent root filesystem and `/home` independently because they are separate Btrfs filesystems. Within the root filesystem, measure `/var` workloads separately from other root workloads, while applying the same mount-level compression setting to both subvolumes. Keep compression as the only changed variable for each filesystem-level A/B comparison. Verify both the populated filesystem and runtime mount options; the build-time `Compression=` setting is not evidence of runtime compression. Confirm that `/` and `/var` identify the same Btrfs filesystem and that `/home` identifies a separate one. Use `compsize` where available plus `btrfs filesystem usage`/`du` and I/O counters to distinguish logical size, compressed data, metadata and physical writes. Ensure test data is rewritten under each variant. Include the actual application workload and storage device; generic codec throughput alone is insufficient.
 
 ### 4.6 Native codec benchmark
 
@@ -281,7 +287,7 @@ This is still a codec microbenchmark: it does not replace the EROFS and boot tes
 ## 5. Promotion and rollback gate
 
 - [ ] The candidate payloads are identical across variants and the build inputs are pinned.
-- [ ] Btrfs `/`, `/var`, and `/home` have independent results for compression ratio, write/read latency, CPU cost and storage I/O; runtime mount options and image-population settings are recorded separately.
+- [ ] The root Btrfs filesystem (including `/var` workloads) and separate `/home` Btrfs filesystem have independent filesystem-level results for compression ratio, write/read latency, CPU cost and storage I/O. `/var` workload results are reported separately but are not presented as a separate subvolume mount-option policy; image-population and runtime settings are recorded separately.
 - [ ] The current partition definition, `systemd-repart` version, exact `mkfs.erofs` version/help, and generated mkfs invocation prove support for the selected codec and level; no capability is inferred from the historical Buildroot link.
 - [ ] EROFS integrity checks succeed; dm-verity and boot trust checks still pass.
 - [ ] Codec comparison is separated from optional fragments, ztailpacking, dedupe, metadata compression, per-file hints and cluster-size experiments; settings not exposed by systemd-repart are clearly identified as custom-path experiments.
@@ -300,10 +306,9 @@ Do not mark compression research complete merely because an image builds or `lzb
 - Do not blanket-switch every artifact to LZ4 either.
 - **For EROFS `/usr`, start with LZ4/LZ4HC and small 4 KiB physical clusters as the read-latency hypothesis.**
 - **For the initrd, benchmark the existing Zstandard settings against LZ4 in the full boot path; changing zstd level alone is unlikely to be the most reliable decode-speed lever.**
-- **For Btrfs `/`, `/var`, and `/home`, no compression policy is selected yet.** Benchmark no compression, LZO and low-level Zstandard first, then add candidates only if results justify them. Test runtime mount compression separately from build-time image population.
+- **For Btrfs, no compression policy is selected yet.** Benchmark the persistent root filesystem (including `/var` workloads) and separate `/home` filesystem independently, beginning with no compression, LZO and low-level Zstandard. `/var` shares the root filesystem's mount-level compression policy; do not treat it as an independently configurable Btrfs filesystem. Test runtime mount compression separately from build-time image population.
 - **For release/update archives, select Zstandard level by size/build-cost tradeoff unless on-device decompression is shown to be latency-critical.**
 - Keep the final algorithm/level open until measured with the exact OVOS artifacts on the physical target.
-
 
 ---
 

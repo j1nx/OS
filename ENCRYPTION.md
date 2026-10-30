@@ -1,11 +1,11 @@
 # OpenVoiceOS Immutable OS — Data-at-Rest Encryption & Device Provisioning
 
 **Document type:** GitHub issue body  
-**Status:** POLICY ACCEPTED — implementation and unlock method require research/prototyping  
+**Status:** POLICY ACCEPTED — production root/home encryption BLOCKED until unattended per-device unlock and recovery are designed and tested  
 **Primary target:** Raspberry Pi 4 / BCM2711, aarch64 / Cortex-A72  
 **Milestone:** M13 — encrypted persistent storage and device provisioning  
-**Reviewed:** 2026-10-21  
-**Related documents:** README.md, ARCHITECTURE.md, SECURITY.md, ROADMAP.md, PERFORMANCE.md
+**Reviewed:** 2026-10-30  
+**Related documents:** README.md (project overview), DEVELOPMENT.md (technical implementation status), ARCHITECTURE.md, SECURITY.md, ROADMAP.md, PERFORMANCE.md, TODO/IMAGE-UPDATE-CHAIN.md, TODO/SYSTEMD-SERVICE-HARDENING.md
 
 ---
 
@@ -21,16 +21,16 @@ Encryption protects offline/lost-storage scenarios. It does not stop a privilege
 
 ## 2. Accepted architecture policy
 
-1. **Encrypt persistent confidential data with LUKS2.** `/var` and `/home` are target encrypted data volumes. The final storage location for Runtime and Portable Service images must also be encrypted.
+1. **Encrypt persistent confidential data with LUKS2.** The target is one LUKS2 boundary around the persistent Btrfs root `/` (which contains `/etc` and the `/var` subvolume), plus an independent LUKS2 volume for `/home`. Runtime and Portable Service images must reside inside the selected encrypted persistent-storage boundary. This is target policy, not an implemented production configuration.
 2. **Use device-specific key material.** Production device-volume keys/unlock material must not be shared across devices or embedded in the generic release image.
 3. **Keep pre-boot artifacts readable and secret-free.** The ESP, systemd-boot, UKI and other required pre-boot components cannot depend on unlocking the data volume they need to unlock. They must be authenticated/signed as supported and must contain no device credentials or persistent-data keys.
 4. **Do not default to LUKS for immutable Host `/usr`.** Keep the immutable EROFS payload publicly readable and protect authenticity/integrity through the signed boot chain and dm-verity. Encryption is not a substitute for integrity verification.
 5. **Keep secrets out of factory defaults.** Generic `/usr/share/factory` content, `/etc` templates, initrd, source control, logs and release manifests must not contain real device credentials or keys. Persist secrets only in the selected encrypted storage or use an appropriate systemd credential/external-secret mechanism.
 6. **Prefer zswap in front of a backing swap device when tiered swap is desired.** Do not use plaintext disk-backed swap in production. Evaluate per-boot randomized dm-crypt swap as a candidate; use zram-only only if a deliberate no-disk-swap architecture is selected together with a tested early OOM policy.
 7. **Per-image encryption is optional, not the default.** First encrypt the storage holding installed images. Runtime/service artefacts are selected as raw EROFS + Verity images; store installed copies under encrypted persistent storage (initial candidate: `/var/lib/portables/`, `/var/lib/ovos/extension-store/`, `/var/lib/ovos/confext-store/`; only the selected active sysext/confext image is exposed in `/var/lib/extensions/` or `/var/lib/confexts/`). Encrypt an image independently only when a separate confidentiality requirement justifies extra complexity.
-8. **Boot-side seed artefacts are public release payloads, not secret storage.** The engineering recommendation is to factory-populate `OVOS-SEED` from a separate assembly-only build input as the one partition-lifecycle exception; that proposal is not yet accepted because the current development-image principle creates the rest of the partitions at first boot. If strict first-boot creation is retained, the alternative is temporarily staging compressed artifacts on the existing ESP and copying them during initrd `systemd-repart`; this must pass the real 512 MiB FAT capacity and mount-order gates. In neither case may bootstrap artifacts become part of final `/usr` or remain permanently on ESP/XBOOTLDR. Do not put device keys or credentials there, and verify a signed manifest/digests before systemd-sysupdate installs local files. Keep the installed copies on encrypted persistent storage.
+8. **Keep seed artifacts out of the factory image.** The `OVOS-SEED` GPT partition is present in the factory-image layout as the dedicated public bootstrap destination, but the bootstrap artifact payload itself is not bundled into that image. The approved source/acquisition and population path remains open and must include signed manifest/digest verification, idempotent retry and recovery for missing or invalid contents. Do not silently copy the payload into immutable `/usr/share/factory`, ESP or XBOOTLDR, and do not assume `CopyFiles=` can repopulate a partition that already exists. The partition contains no device keys, credentials or user data; installed Runtime/service copies are intended to reside within the persistent root LUKS2 boundary after its unattended unlock/recovery gate passes.
 
-These are architecture-policy decisions, not a claim that encrypted storage is implemented. The device-bound unlock mechanism and final Portable Service storage boundary remain open. The 2026-10-20 decision selects raw EROFS+Verity image artefacts and `systemd-sysupdate` for first-boot seeding. The recommended first implementation stores Portable Service images under encrypted `/var/lib/portables/`, and stores versioned sysext/confext candidates in private encrypted `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/`. Only the single selected active image per extension is exposed under `/var/lib/extensions/` or `/var/lib/confexts/`, because putting every retained version in those discovery directories risks merging them together. A dedicated encrypted `OVOS-CONTENT` DDI is deferred unless measurements/lifecycle needs justify it. Public bootstrap source payloads on a read-only `OVOS-SEED` partition are an explicit exception to installed-image encryption: they contain no user data or keys and rely on signed release-manifest/digest verification plus image Verity, while installed copies remain on encrypted storage.
+These are architecture-policy decisions, not a claim that encrypted storage is implemented. Production root/home encryption is blocked until a fully unattended, per-device unlock and recovery mechanism is designed and tested. The device-bound unlock mechanism and final Portable Service storage boundary remain open. The 2026-10-20 decision selects raw EROFS+Verity image artefacts and `systemd-sysupdate` for first-boot seeding. The target is to store Portable Service images under `/var/lib/portables/`, and versioned sysext/confext candidates in private `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/`; these paths are not protected by production root encryption until that gate passes. Only the single selected active image per extension is exposed under `/var/lib/extensions/` or `/var/lib/confexts/`, because putting every retained version in those discovery directories risks merging them together. A dedicated encrypted `OVOS-CONTENT` DDI is deferred unless measurements/lifecycle needs justify it. The read-only `OVOS-SEED` partition is present in the factory layout, but bootstrap artifact payloads are deliberately not bundled into that image; their signed acquisition/population path remains open. Once populated, the seed content is public release material, not device secret storage.
 
 ## 3. Target storage policy
 
@@ -38,16 +38,16 @@ These are architecture-policy decisions, not a claim that encrypted storage is i
 |---|---|---|
 | ESP / systemd-boot / UKI / required pre-boot files | Readable, authenticated/signed where supported, no secrets | Required to begin boot before data volumes are unlocked |
 | Immutable Host `/usr` | EROFS + dm-verity; no default LUKS layer | Protect software integrity rather than hiding public software |
-| `/var` | LUKS2, device-specific unlock | First prototype target; machine-ID/DDI relationship must remain correct |
-| `/home` | LUKS2, device-specific unlock | Protect persistent user data and configuration |
-| Installed Runtime and Portable Service image storage | Must be on encrypted storage; first implementation proposal is `/var/lib/portables/` under encrypted `/var` | Separate `OVOS-CONTENT` DDI deferred; revisit only if evidenced need |
+| Root `/` including `/etc` and `/var` subvolume | One LUKS2 volume, device-specific unattended unlock | Production implementation blocked until unlock, recovery and provisioning pass the design gate |
+| `/home` | Independent LUKS2 volume, device-specific unattended unlock | Target policy; production implementation blocked by the same unlock/recovery gate |
+| Installed Runtime and Portable Service image storage | Target location is `/var/lib/portables/` on persistent root | Protected by the target LUKS2 root boundary only after that design passes the unattended unlock/recovery gate; a separate `OVOS-CONTENT` DDI remains deferred |
 | `/etc` and credentials | No secrets in generic/factory defaults | Persist secret-bearing state in encrypted storage or supply runtime credentials from a protected source |
 | `/run`, temporary state | Volatile by design | Check that sensitive data is not inadvertently written to persistent unencrypted paths |
-| Swap, coredumps, crash dumps, logs | zswap-first with encrypted backing swap is the target direction; no plaintext persistent swap | Prove per-boot key handling / mapping ownership, and audit dumps/logs separately |
+| Swap, coredumps, crash dumps, logs | zswap-first with per-boot encrypted backing swap is the target direction | QEMU swap activation/reboot/stop/restart prototype passed; production failure-path, hardware and workload acceptance remain open. Audit dumps/logs separately |
 
-The `/var` partition must still follow the machine-ID-derived DDI identity contract. Encryption does not fix the outstanding initrd → host machine-ID handoff/discovery issue.
+Because `/var` is a Btrfs subvolume within root, it is not a separate machine-ID-derived GPT DDI. The outstanding identity work is first-boot `/etc/machine-id` creation and persistence on writable root, clone behaviour, initrd-to-host handoff and repart idempotence. LUKS root encryption stays blocked until an unattended per-device unlock and recovery design is accepted.
 
-The concrete seed layout and first-boot/update ordering are documented in [`IMAGE-UPDATE-CHAIN.md`](IMAGE-UPDATE-CHAIN.md). The bootstrap seed partition is public release content, not a replacement for encrypted persistent storage.
+The concrete seed layout and first-boot/update ordering are documented in [`IMAGE-UPDATE-CHAIN.md`](TODO/IMAGE-UPDATE-CHAIN.md). The bootstrap seed partition is public release content, not a replacement for encrypted persistent storage.
 
 ## 4. Device-bound unlock options
 
@@ -55,7 +55,7 @@ No production unlocking option is selected yet.
 
 ### Option A — Raspberry Pi Secure Boot Provisioner / OTP-backed device secret
 
-Raspberry Pi's [Secure Boot Provisioner](https://github.com/raspberrypi/rpi-sb-provisioner) explicitly supports the Raspberry Pi 4 family and combines verified boot with LUKS2 and a device-unique secret associated with OTP ([official security architecture](https://www.raspberrypi.com/documentation/security/security-architecture.html)). This is a promising candidate, but its documented deployment provisions a signed Raspberry Pi boot environment and encrypted OS/root image. Compatibility with the project's own Raspberry Pi firmware → EDK2 UEFI → systemd-boot → UKI chain, separate immutable `/usr` and encrypted data volumes, and the required `/var` unlock order has not been proven. Do not assume the stock flow can be inserted unchanged; an adapted provisioning/initrd integration may be necessary.
+Raspberry Pi's [Secure Boot Provisioner](https://github.com/raspberrypi/rpi-sb-provisioner) documents supported client platforms including Compute Module 4/4S and combines verified boot with LUKS2 and an OTP-associated device-unique secret. Do not infer support for the ordinary Raspberry Pi 4 Model B without explicit source evidence ([official security architecture](https://www.raspberrypi.com/documentation/security/security-architecture.html)). This is a promising candidate, but its documented deployment provisions a signed Raspberry Pi boot environment and encrypted OS/root image. Compatibility with the project's own Raspberry Pi firmware → EDK2 UEFI → systemd-boot → UKI chain, separate immutable `/usr` and encrypted data volumes, and the required `/var` unlock order has not been proven. Do not assume the stock flow can be inserted unchanged; an adapted provisioning/initrd integration may be necessary.
 
 ### Option B — systemd/cryptsetup LUKS2 with TPM2
 
@@ -65,7 +65,7 @@ TPM2 measured boot/attestation is a separate architecture choice. It remains def
 
 ### Option C — passphrase/FIDO2/recovery key
 
-A manual passphrase or FIDO2 key can be useful for the first prototype, service/recovery mode or installations where physical presence during unlock is acceptable. A recovery key should be high entropy and stored outside the device under a documented custody procedure. This option does not, by itself, meet an unattended appliance's final device-bound unlock requirements.
+A manual passphrase or FIDO2 key may be documented as an explicit maintenance/recovery path only if the product accepts physical presence. It is not a valid normal boot route for OVOS and does not meet the unattended appliance requirement. A recovery key must be high entropy and stored outside the device under a documented custody procedure.
 
 ### Selection criteria
 
@@ -82,7 +82,7 @@ Compare options using:
 
 ## 5. Generic build vs per-device provisioning
 
-The release build and device provisioning are separate trust domains.
+The release build and device provisioning are separate trust domains. Normal boot remains unattended; manual passphrase entry is not an acceptable production unlock path.
 
 1. Build a generic image with no production volume key, real device credential or shared master secret.
 2. During controlled factory provisioning, generate unique key material and initialize the device's LUKS2 volume(s).
@@ -106,7 +106,7 @@ Important limits:
 - Pin mkosi and `systemd-repart` versions. Confirm that the project version contains PR #4484 and supports the exact directives before depending on it.
 - Verify image construction, partition sizing, unlock, Verity verification, Portable Service activation, update, rollback and recovery end to end.
 
-The default policy is encrypted storage containing immutable and signed/Verity-verified images. The image's activation policy must explicitly require the selected protection level; systemd's default image policies accept unprotected images, so defaults alone do not prove signature/Verity enforcement. See [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md) for the `systemd.image-policy(7)`, `RootImagePolicy=`, `ExtensionImagePolicy=` and sysext/confext activation contract. Add per-image encryption only if the threat model requires confidentiality even when the image is copied outside the encrypted content store, and only after the key lifecycle is specified.
+The default policy is encrypted storage containing immutable and signed/Verity-verified images. The image's activation policy must explicitly require the selected protection level; systemd's default image policies accept unprotected images, so defaults alone do not prove signature/Verity enforcement. See [`SYSTEMD-SERVICE-HARDENING.md`](TODO/SYSTEMD-SERVICE-HARDENING.md) for the `systemd.image-policy(7)`, `RootImagePolicy=`, `ExtensionImagePolicy=` and sysext/confext activation contract. Add per-image encryption only if the threat model requires confidentiality even when the image is copied outside the encrypted content store, and only after the key lifecycle is specified.
 
 ## 7. Required interaction with other architecture contracts
 
@@ -114,7 +114,7 @@ The default policy is encrypted storage containing immutable and signed/Verity-v
 
 - Unlock must occur early enough for `/var` to be mounted.
 - The initrd and host must agree on the intended machine ID.
-- The `/var` DDI UUID/discovery rule must remain correct; do not weaken identity checking as a shortcut for encryption.
+- `/var` is a Btrfs subvolume inside root, not a separate GPT DDI. Keep first-boot machine-ID persistence, clone behaviour, initrd/host handoff and repart idempotence as explicit acceptance tests; do not weaken unrelated identity/integrity checks.
 - Test fresh install, reboot, update, A/B slot switch, clone, factory reset, missing/foreign `/var`, failed unlock and volume replacement.
 
 ### Immutable code and integrity
@@ -131,34 +131,34 @@ The default policy is encrypted storage containing immutable and signed/Verity-v
 
 ### Swap confidentiality and write reduction
 
-The memory-management direction is zswap in front of the disk-backed swap tier, rather than zram plus disk swap. Zswap may reduce disk swap writes, but pages can still reach the backing device. The compression layer itself is not a confidentiality control.
+The memory-management direction is zswap in front of the disk-backed swap tier, rather than zram plus disk swap. In the current QEMU kernel, zswap is enabled with LZ4, a 20% pool cap, and the shrinker disabled. The bounded pressure test observed zswap pages stored, but its final counters and block-device measurements did not demonstrate reduced disk writes. The test plan therefore remains partial; zswap activity is demonstrated, write reduction is not. The compression layer itself is not a confidentiality control.
 
-For production, evaluate a randomized, per-boot encrypted swap mapping using systemd `crypttab` with `/dev/urandom` as the key source and the `swap` option. The random key is not persisted, so the old swap contents are not recoverable after reboot; this is appropriate for volatile swap when hibernation is not required. The exact target integration is not yet accepted: current `30-swap.conf` defines a `Type=swap` partition with `Format=swap`, and the raw GPT swap partition must not be activated alongside its encrypted mapper device. Validate the repart `Format=` behaviour, GPT auto-discovery, generated cryptsetup units, swap activation order, teardown and cold reboot on the pinned systemd version before changing the layout. Do not store a persistent key or production credential in the image to encrypt swap.
+The current QEMU prototype uses a raw `linux-generic` GPT backing partition, then opens it as a per-boot plain dm-crypt mapping using `/dev/urandom` and formats swap on the mapper at activation. It has passed QEMU tests for exclusive mapper activation, reboot/reinitialization, stop/teardown and restart; the raw backing partition was not listed as active swap. This prototype does not use `/etc/crypttab`, which cannot be assumed to exist before root is mounted in the `/usr`-only architecture. Continue to validate failure paths and physical-target behaviour; do not store a persistent key or production credential in the image.
 
-Keep the current 1 GiB swap capacity as a measured baseline. Partition size alone does not determine write count; do not shrink it solely to claim reduced wear. Swap use and the actual block-device writes must be measured under pressure. `FactoryReset=yes` causes a partition to be recreated in factory-reset mode; it is not by itself a directive to erase and recreate the partition on every ordinary boot. Confirm how the current repart invocation is triggered.
+Keep the current 1 GiB swap capacity as a measured baseline. Partition size alone does not determine write count; do not shrink it solely to claim reduced wear. Swap use and actual block-device writes must be measured under pressure. The current measured zswap pool cap is 20%, `compressor=lz4`, and `shrinker_enabled=N`; write reduction remains unproven. `FactoryReset=yes` causes a partition to be recreated in factory-reset mode; it is not by itself a directive to erase and recreate the partition on every ordinary boot. Confirm how the current repart invocation is triggered.
 
 ## 8. Implementation plan
 
 1. **Baseline:** record the exact mkosi, systemd-repart, cryptsetup and kernel revisions/configuration in use.
-2. **Prototype:** implement a manually recoverable LUKS2 `/var` on a test image without declaring unattended production unlock complete. Keep backups of test data.
-3. **Identity:** solve and test the `/var` DDI / machine-ID handoff on the encrypted prototype.
+2. **Unlock design gate:** keep production LUKS2 for root + `/var` and independent `/home` blocked until an unattended per-device unlock mechanism, recovery path and provisioning lifecycle are designed and tested. Do not treat manual CLI password entry or a key embedded in the image as the normal boot design.
+3. **Identity:** test first-boot `/etc/machine-id` creation/persistence, clone behaviour, initrd-to-host handoff and repart idempotence on the persistent root; `/var` is a subvolume, not a separate DDI.
 4. **Hardware unlock:** prototype Option A and/or B on the actual RPi4 boot architecture; maintain a recovery route.
-5. **Content storage:** decide `OVOS-CONTENT` DDI versus encrypted `/var/lib/...` storage and test the resulting lifecycle.
+5. **Content storage:** decide `OVOS-CONTENT` DDI versus `/var/lib/...` storage on root and test the lifecycle; do not call it encrypted until the root LUKS2 implementation passes the unattended unlock/recovery gate.
 6. **mkosi integration:** validate custom repart definitions for image types that actually require them; test Verity sizing and signatures.
 7. **Operational lifecycle:** implement factory provisioning, recovery, rotation, revocation, factory reset, RMA and replacement-disk handling.
 8. **Performance:** measure the storage cipher on the target medium and test audio/wake-word latency under encrypted I/O pressure.
 9. **CI:** add secret-leak checks, image layout checks, unlock/boot tests, update/rollback tests and release-conformance checks.
-10. **Swap:** prototype encrypted per-boot backing swap, prove that only the encrypted mapping is active, and verify that no plaintext swap or sensitive data persists across reboot.
+10. **Swap:** retain the passing QEMU prototype evidence for encrypted per-boot backing swap. Still test failure/partial-activation paths, factory-reset behavior, cold-boot recovery and physical-target behavior; verify that only the encrypted mapping can become active and that no raw plaintext swap is activated.
 
 ## 9. Acceptance criteria
 
 - [ ] Generic release artifacts contain no shared production volume key or real device secret.
 - [ ] Per-device LUKS2 key material is unique, provisioned through the approved process and recoverable under the documented policy.
-- [ ] `/var` and `/home` are encrypted and are mounted reliably across first boot and subsequent boots.
-- [ ] Portable Service/Runtime content is stored on encrypted storage; the storage boundary is explicitly selected.
+- [ ] The root volume (protecting `/etc` and `/var` as a subvolume) and independent `/home` volume are encrypted and mounted reliably after the unattended unlock/recovery gate passes.
+- [ ] Portable Service/Runtime content is stored on the selected encrypted root or separate content boundary once production encryption is implemented.
 - [ ] The unlock flow is compatible with the project's signed boot chain and has been tested against authorized UKI update and rollback.
-- [ ] `/var` machine-ID/DDI discovery, A/B switching, cloning and factory reset pass their test matrix.
-- [ ] Recovery works for missing/failed unlock hardware, bad PCR state, a lost primary token and a replaced storage device, according to the supported product policy.
+- [ ] First-boot `/etc/machine-id` persistence, root/`/var` subvolume behaviour, A/B switching, cloning and factory reset pass their test matrix.
+- [ ] Recovery works for missing/failed unlock hardware, bad PCR state, a lost primary token and a replaced storage device, according to the supported product polic.
 - [ ] Key rotation, revocation, RMA and end-of-life handling are documented and tested.
 - [ ] LUKS2, dm-verity and image signatures work together as configured; custom repart images are validated with the pinned mkosi/systemd version.
 - [ ] No sensitive values leak into unencrypted factory defaults, pre-boot files, source control, logs, dumps, swap or release artifacts.
@@ -171,7 +171,7 @@ Keep the current 1 GiB swap capacity as a measured baseline. Partition size alon
 | ID | Decision | Current status |
 |---|---|---|
 | AD-16 | Encrypt persistent confidential data with per-device LUKS2; leave `/usr` integrity-protected rather than default-LUKS-encrypted | Policy accepted; implementation open |
-| AD-17 | Dedicated `OVOS-CONTENT` partition versus portable-image storage below encrypted `/var` | Open; compare lifecycle, update/rollback and provisioning implications |
+| AD-17 | Dedicated `OVOS-CONTENT` partition versus portable-image storage under `/var/lib` on root | Open; compare lifecycle, update/rollback and provisioning implications |
 | AD-18 | Device-bound unlock method | Open; compare OTP/Provisioner, TPM2/cryptenroll and physical-presence/recovery options against the project's boot chain |
 
 ## 11. External sources
@@ -181,7 +181,7 @@ Keep the current 1 GiB swap capacity as a measured baseline. Partition size alon
 - mkosi manual / passphrase file requirements: https://github.com/systemd/mkosi/blob/main/mkosi/resources/man/mkosi.1.md
 - systemd-repart: https://www.freedesktop.org/software/systemd/man/latest/systemd-repart.html
 - systemd-cryptenroll: https://www.freedesktop.org/software/systemd/man/latest/systemd-cryptenroll.html
-- Raspberry Pi security architecture: https://www.raspberrypicom/documentation/security/security-architecture.html
+- Raspberry Pi security architecture: https://www.raspberrypi.com/documentation/security/security-architecture.html
 - Raspberry Pi Secure Boot Provisioner documentation: https://www.raspberrypi.com/documentation/security/secure-boot-provisioner.html
 - Raspberry Pi Secure Boot Provisioner source / supported device families: https://github.com/raspberrypi/rpi-sb-provisioner
 - Raspberry Pi 4 provisioning guidance: https://github.com/raspberrypi/rpi-sb-provisioner/blob/main/docs/device-guidance/pi4.md
@@ -191,6 +191,7 @@ Keep the current 1 GiB swap capacity as a measured baseline. Partition size alon
 - systemd 262, [crypttab](https://www.freedesktop.org/software/systemd/man/262/crypttab.html) and [systemd-repart](https://www.freedesktop.org/software/systemd/man/262/systemd-repart.html)
 
 
-## First-boot seed source capacity gate (2026-10-21)
+## OVOS-SEED payload sourcing gate (2026-10-27)
 
-`OVOS-SEED` is a public, read-only bootstrap partition target and contains no user secrets or volume keys. The current baseline supplies the 512 MiB ESP plus populated `usr-A`/`usr-verity-A`; first-boot repart creates the remaining configured partitions. Source bytes for a first-boot-created `OVOS-SEED` still need a separately proven origin. Bootstrap-initrd or temporary ESP staging is a candidate only after measuring UKI/ESP size, capacity, initrd RAM and boot impact; a real non-`/usr`, non-`/var` initial filesystem may be used only if the actual image proves one exists. The engineering recommendation is to factory-populate `OVOS-SEED` from a separate assembly-only source as the single partition-lifecycle exception; this remains a proposal and is not accepted until the project decides whether the simplicity is worth changing its rule that the remaining partitions are first-boot-created. If strict first-boot creation is retained, temporary ESP staging is the alternate only after the measured 512 MiB FAT capacity gate and initrd source mount pass. Otherwise use signed network/recovery seeding. Do not silently put payloads in immutable `/usr` or confuse encryption with authenticity.
+`OVOS-SEED` is a dedicated partition created in the factory-image layout, but bootstrap artifacts are not included in the factory image. The accepted choice to keep the partition does not automatically settle how it is populated. The implementation must select and test an approved acquisition/population route (for example, signed network acquisition or verified recovery media), validate the signed manifest and every digest, and support idempotent retry and replacement of invalid contents. Do not assume `CopyFiles=` can repopulate an already-existing partition, and do not place the payload in immutable `/usr`, `/usr/share/factory`, ESP or XBOOTLDR as a workaround. `/var` is a Btrfs subvolume of persistent root; root LUKS2 remains blocked pending unattended per-device unlock/recovery, as does independent `/home` LUKS2.
+

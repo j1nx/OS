@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Description=OpenVoiceOS volatile encrypted swap setup
+Documentation=man:systemd-cryptsetup(8) man:crypttab(5)
+DefaultDependencies=no
+BindsTo=dev-disk-by\x2dpartlabel-OVOS\x2dSWAP\x2dRAW.device
+After=cryptsetup-pre.target
+After=systemd-random-seed.service
+After=dev-disk-by\x2dpartlabel-OVOS\x2dSWAP\x2dRAW.device
+Before=cryptsetup.target
+Before=dev-mapper-ovos\x2dswap.swap
+Before=umount.target
+Conflicts=umount.target
+PartOf=dev-mapper-ovos\x2dswap.swap
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/systemd/systemd-cryptsetup attach ovos-swap /dev/disk/by-partlabel/OVOS-SWAP-RAW /dev/urandom swap
+ExecStartPost=/usr/lib/systemd/systemd-makefs swap /dev/mapper/ovos-swap
+ExecStopPost=-/usr/lib/systemd/systemd-cryptsetup detach ovos-swap

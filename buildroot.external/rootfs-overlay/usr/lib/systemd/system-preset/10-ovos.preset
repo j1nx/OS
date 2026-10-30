@@ -10,3 +10,6 @@ disable pipewire.service
 disable pipewire.socket
 disable wireplumber.service
 disable wireplumber@.service
+
+# Volatile encrypted swap
+enable dev-mapper-ovos\x2dswap.swap
