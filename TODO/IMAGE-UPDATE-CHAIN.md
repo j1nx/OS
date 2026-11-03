@@ -623,3 +623,17 @@ These references describe upstream behavior, not proof that the exact v262 devel
 
 The factory disk image created by mkosi includes **ESP (512 MiB), XBOOTLDR, the `OVOS-SEED` partition, `usr-A` and `usr-verity-A`**. The factory image does **not** include bootstrap artifact payloads. The ESP contains the minimal firmware boot chain and the initial signed UKI is on XBOOTLDR; there is no temporary ESP UKI and no first-boot XBOOTLDR migration. The approved acquisition/population method for the existing `OVOS-SEED` partition remains open and must pass signature/digest, retry and recovery tests. First-boot `systemd-repart`, reading the full partition definitions from immutable `/usr/lib/repart.d`, creates **`usr-B`, `usr-verity-B`, the persistent root Btrfs partition, separate `/home` and other configured GPT state partitions**. First-boot setup creates `/var` as a Btrfs subvolume within root; there is no separate `/var` GPT partition. This correction supersedes earlier text in this document that incorrectly bundled seed payloads into the factory image, treated `/var` as a standalone partition, or implied XBOOTLDR was created on first boot.
 
+
+
+## AstrOS implementation reference — additional validation gates
+
+The AstrOS comparison provides useful examples for `sysupdate.d` transfer patterns, version protection, UUID/slot binding, UKI boot counting and optional features. Use these as references only; retain the OVOS ESP/XBOOTLDR/OVOS-SEED layout, Host UKI + matching `/usr`/Verity cohort and functional health gate.
+
+- [ ] Validate transfer syntax against the exact pinned systemd 262 build, including `ProtectVersion=`, `MatchPartitionType=`, `@u`, `PathRelativeTo=boot`, retention and boot counters.
+- [ ] Validate Host trust model: UKI-embedded `usrhash` versus separate Verity signature partition.
+- [ ] Enforce explicit image policies for Host, Runtime and service images; test invalid/unprotected/mismatched artifacts.
+- [ ] Verify exact remote checksum-manifest signature filename and trust-anchor contract expected by sysupdate. Do not assume ASCII-armored `.asc` is interchangeable with documented `.gpg` naming.
+- [ ] For local OVOS-SEED sources, perform signed-manifest/digest preflight independently; remote URL-source `Verify=` does not authenticate arbitrary local directories.
+- [ ] Add CI fault injection for missing/invalid signature, wrong UUID, wrong Verity hash, interrupted transfer, insufficient storage and signed downgrade.
+
+See [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md). These tasks do not reopen the accepted partition layout or seed destination decision.
