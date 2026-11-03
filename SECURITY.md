@@ -623,3 +623,8 @@ The seed source/population mechanism remains unresolved. This section does not a
 - Clarified that encryption is accepted target policy, not a production implementation claim.
 - Corrected extension-store wording so it does not describe `/var` as currently encrypted.
 - Corrected the PipeWire QEMU observation typo and updated the document review date.
+
+
+## AstrOS comparison — signing roles and image authenticity
+
+The AstrOS review reinforces the need to keep Secure Boot, UKI, dm-verity, TPM PCR-policy, release-manifest and per-device storage-unlock key roles explicit. Do not assume these roles should share private keys. Define custody, access control, rotation, revocation, emergency recovery and audit requirements for each role. A signed Host UKI does not automatically authenticate independently stored Runtime or Portable Service images; each image consumer must enforce an explicit systemd image policy and reject unprotected or mismatched artifacts. General CI and pull-request jobs must not receive production signing keys. Detailed tasks and negative tests are tracked in [TODO/ASTROS-COMPARATIVE-RESEARCH.md](TODO/ASTROS-COMPARATIVE-RESEARCH.md).
