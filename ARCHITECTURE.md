@@ -894,3 +894,8 @@ The architecture is ready for production implementation only when all of the fol
 - systemd hardening implementation and acceptance criteria: [TODO/SYSTEMD-SERVICE-HARDENING.md](TODO/SYSTEMD-SERVICE-HARDENING.md)
 - systemd first-boot machine-id lifecycle documentation/issues
 
+
+
+## AstrOS comparative review — retained architecture decisions
+
+The AstrOS comparison is tracked in [TODO/ASTROS-COMPARATIVE-RESEARCH.md](TODO/ASTROS-COMPARATIVE-RESEARCH.md). It does not change accepted OVOS architecture: Buildroot remains target package/toolchain authority; mkosi assembles images; Host `/usr` remains EROFS + dm-verity; Host UKI and matching `/usr`/Verity remain one A/B cohort; Layer 2 Runtime and Layer 3 Portable Services remain separate from Host sysext/confext; root and `/home` remain separate LUKS2 boundaries, with `/var` as a root Btrfs subvolume. New validation work covers signed Verity/image policy, TPM2 initrd-only PCR policy on later x86-64, sysupdate transfer semantics and factory-reset/recovery lifecycle. These are research gates, not accepted implementation changes.
