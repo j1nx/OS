@@ -284,3 +284,15 @@ External references:
 - systemd `systemd-analyze(1)`: https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html
 - systemd `systemd.resource-control(5)`: https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html
 - Starkzarn Linux, *SystemD Service Hardening* (11 August 2025), supplied copy reviewed: https://roguesecurity.dev/blog/systemd-hardening
+
+
+## AstrOS comparison — image-policy enforcement for service images
+
+The AstrOS review reinforces that immutable image production must be paired with explicit consumer-side authentication policy. Test exact pinned systemd 262 behavior for Host, Runtime, Portable Service and sysext/confext images.
+
+- [ ] Define explicit image-policy requirements per image class; require signed Verity where the selected trust model needs it.
+- [ ] Verify effective policy for `portablectl`, `systemd-dissect`, `systemd-sysext` and `systemd-confext` on target build.
+- [ ] Add positive/negative tests for unprotected images, missing/invalid signatures, wrong key, altered Verity data and mismatched extension-release metadata.
+- [ ] Ensure no production service uses permissive/trusted image handling as fallback.
+
+See [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md). Image authenticity is independent of service sandboxing and least-privilege policy.
