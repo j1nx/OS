@@ -400,3 +400,8 @@ Use the following vocabulary consistently in issues, commits and architecture de
 
 ---
 
+
+
+## External implementation reference — AstrOS
+
+The AstrOS comparative review is tracked in [TODO/ASTROS-COMPARATIVE-RESEARCH.md](TODO/ASTROS-COMPARATIVE-RESEARCH.md). It records implementation references for systemd TPM2 signed PCR policies, initrd-only policy references, Verity signatures, image policy, sysupdate transfers/features and CI release validation. No AstrOS configuration is adopted verbatim. Buildroot remains the target package authority, and all systemd behavior must be verified against the pinned OVOS build. The TODO is approved for investigation; acceptance gates remain open until evidence is recorded.
