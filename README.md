@@ -86,3 +86,8 @@ For this repository, please read the [development overview](DEVELOPMENT.md) befo
 **Open infrastructure for voice AI. Built in the open.**
 
 </div>
+
+
+## External implementation research
+
+- [AstrOS comparative research](TODO/ASTROS-COMPARATIVE-RESEARCH.md) — approved implementation and validation follow-up for TPM2 PCR policies, Verity/image policy, sysupdate, CI, signing-key lifecycle and recovery. Existing OVOS architecture decisions remain authoritative.
