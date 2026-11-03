@@ -597,3 +597,17 @@ This document defines the research and engineering gates for M13 device-bound st
 The first target is RPi4/BCM2711, but the OTP/firmware-crypto route is conditional on exact stepping support, complete verified-boot integration and an acceptable threat model. RPi5/BCM2712 is a separate follow-on qualification. x86-64 TPM2 support is a later independent provider. Hardware without a validated unattended provider must use an explicitly selected manual-recovery profile or an unencrypted profile; it must never silently weaken the security policy.
 
 Until the applicable gates pass, production LUKS2 root/home encryption remains **BLOCKED** in [`../ENCRYPTION.md`](../ENCRYPTION.md) and M13 remains **BLOCKED / DEFERRED** in [`../ROADMAP.md`](../ROADMAP.md).
+
+
+## AstrOS comparative research — signed PCR policy and initrd-only release
+
+AstrOS provides a concrete reference for systemd signed PCR policies, separate PCR signing material and an initrd-specific policy reference. Add this x86-64 investigation without changing the RPi4/5 provider strategy or accepted root/home separation:
+
+- [ ] Confirm support for `SignExpectedPcr=`, `SignInitrdPCRs=`, PCR policy key/certificate and `--tpm2-public-key-policyref=initrd` in pinned systemd 262/mkosi/cryptsetup.
+- [ ] Record actual PCR7/PCR11 measurements and event logs on target UEFI hardware; do not copy AstrOS PCR selection without evidence.
+- [ ] Demonstrate initrd policy restriction prevents release of root unlock credential to normal host userspace.
+- [ ] Test signed PCR policy updates for authorized UKI/initrd updates and rollback.
+- [ ] Keep PCR-policy signing key separate from Secure Boot, Verity and release-manifest keys; document custody and rotation.
+- [ ] Test independent root and home enrollment/recovery under the policy.
+
+Detailed acceptance criteria are in [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md). This is later x86-64 research and does not establish RPi4 OTP feasibility.
