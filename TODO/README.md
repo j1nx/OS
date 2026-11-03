@@ -45,3 +45,8 @@ A TODO document may elaborate an implementation but must not silently redefine a
 - Keep task-level design detail in the relevant TODO document and link back to the canonical documents.
 - Mark old proposals as superseded rather than leaving them alongside the current design as if both were available options.
 - Do not mark an item complete because a design or template exists. Require generated-image, runtime, negative-test and recovery evidence appropriate to the task.
+
+
+## AstrOS comparative research
+
+- [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md) — approved comparison with AstrOS, including TPM2 signed PCR/initrd policy, Verity/image-policy alternatives, sysupdate transfers/features, CI provenance, key rotation, factory reset and implementation acceptance gates.
