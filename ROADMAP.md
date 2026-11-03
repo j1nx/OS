@@ -1220,3 +1220,21 @@ The following older attachments were reviewed and their still-valid findings wer
 
 Durable items now reflected in the canonical set include: hardware-profile schema/identification/role/readiness; explicit low-memory-vs-process-isolated skill trade-offs; production prohibition on runtime package installation; artifact-level SBOM/provenance/signature and ABI manifests; first-boot seed and local-source signature gates; UKI+`/usr` cohort A/B; and distinct systemd-sysupdate component/feature semantics. The September GAP report's repository-specific implementation status is historical and must not overwrite this roadmap's newer evidence snapshot. Proposed source snippets and package replacements remain candidates until the current Buildoot revision, active config and actual final rootfs prove them safe.
 
+
+
+## External reference follow-up — AstrOS comparison (2026-11-03)
+
+The approved comparative research and implementation gates are tracked in [TODO/ASTROS-COMPARATIVE-RESEARCH.md](TODO/ASTROS-COMPARATIVE-RESEARCH.md). This is an investigation track and does not supersede accepted architecture decisions.
+
+- [ ] Validate explicit systemd image policies and image filtering for Host, Runtime and Portable Service classes; include negative tests for unprotected, unsigned and mismatched images.
+- [ ] Compare UKI-embedded Host `usrhash` against a separate Verity signature partition; decide Host and DDI trust models independently.
+- [ ] Validate sysupdate transfers, UUID/slot binding, boot counting and Host cohort behavior on pinned systemd.
+- [ ] Preserve OVOS functional boot-health gate and prove failed health causes controlled reboot/watchdog before blessing.
+- [ ] Define CI build, image, signature, Verity, ABI, QEMU, update and rollback checks; isolate production signing from untrusted PR jobs.
+- [ ] Verify remote manifest signature filename/trust-anchor contract; implement separate local seed-source verification.
+- [ ] Investigate TPM2 signed PCR policy with initrd-only policy reference for later x86-64; keep RPi4/5 provider qualification separate.
+- [ ] Define signing-key role separation, custody, rotation, revocation and recovery.
+- [ ] Prototype sysupdate features for optional Host extensions without weakening Layer 1–4 boundaries.
+- [ ] Define and test factory-reset data-retention and headless recovery-key handover.
+
+Do not block active Layer 2 Runtime implementation on later x86-64 TPM research. No task is complete until evidence and target-specific acceptance criteria are recorded in the comparative TODO and canonical companion documents.
