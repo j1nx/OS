@@ -306,3 +306,15 @@ The September 2026 source research was reconciled into the current architecture.
 - OVOS Docker skills documentation: https://openvoiceos.github.io/ovos-docker/getting-started/docker/installation/skills/
 - OVOS Docker engine documentation: https://openvoiceos.github.io/ovos-docker/getting-started/docker/prerequisites/engine/
 - OVOS skill-installer technical reference: https://openvoiceos.github.io/beta-technical-manual/skill-installer/
+
+
+## AstrOS comparison — feature/component and image trust refinement
+
+AstrOS demonstrates sysupdate features for optional Host extensions and separate sysext/confext artifacts. This is useful only for optional Host functionality that intentionally tracks a Host release; it does not replace OVOS Portable Services or Layer 4 artifact boundaries.
+
+- [ ] Prototype one justified optional Host add-on using a sysupdate feature and signed sysext/confext image.
+- [ ] Verify exact systemd 262 component/feature semantics and update/rollback behavior.
+- [ ] Enforce image-policy and authenticity checks for Runtime, Portable Service and extension images independently; a signed Host UKI does not authenticate unrelated images on another partition.
+- [ ] Keep independently versioned Runtime/services as components only where compatibility and activation policy are proven; use features for lock-step Host add-ons.
+
+See [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md). Existing Layer 1–4 decisions remain unchanged.
