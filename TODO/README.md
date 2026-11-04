@@ -50,3 +50,7 @@ A TODO document may elaborate an implementation but must not silently redefine a
 ## AstrOS comparative research
 
 - [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md) — approved comparison with AstrOS, including TPM2 signed PCR/initrd policy, Verity/image-policy alternatives, sysupdate transfers/features, CI provenance, key rotation, factory reset and implementation acceptance gates.
+
+## systemd main-branch research
+
+- [SYSTEMD-MAIN-BRANCH-RESEARCH.md](SYSTEMD-MAIN-BRANCH-RESEARCH.md) — review of systemd main-branch commits and PRs, image trust/Verity, repart matching metadata, sysupdate Varlink, io_uring sandboxing, cryptenroll limitations and integration gates.
