@@ -54,3 +54,7 @@ A TODO document may elaborate an implementation but must not silently redefine a
 ## systemd main-branch research
 
 - [SYSTEMD-MAIN-BRANCH-RESEARCH.md](SYSTEMD-MAIN-BRANCH-RESEARCH.md) — review of systemd main-branch commits and PRs, image trust/Verity, repart matching metadata, sysupdate Varlink, io_uring sandboxing, cryptenroll limitations and integration gates.
+
+## Thalovant comparative research
+
+- [THALOVANT-COMPARATIVE-RESEARCH.md](THALOVANT-COMPARATIVE-RESEARCH.md) — approved comparison of Thalovant's hosted control plane, OVOS SkillKit, HiveMind policy admission, formal OVOS interface specifications, SDKs and operational patterns. Research only; existing OVOS OS architecture remains authoritative.
