@@ -553,6 +553,14 @@ class MultiImageManifestDiscoveryTests(unittest.TestCase):
         manifest = repo_root / "mkosi.images/demo-image/payload.json"
         manifest.parent.mkdir(parents=True)
         manifest.write_text("{}\n")
+        layer2_config = repo_root / "buildroot.output/runtime/.config"
+        layer2_config.parent.mkdir(parents=True, exist_ok=True)
+        layer2_config.write_text("BR2_PACKAGE_BASE=y\n")
+        portable_config = repo_root / "buildroot.external/configs/portables"
+        portable_config.mkdir(parents=True, exist_ok=True)
+        (portable_config / "demo_portable_defconfig").write_text(
+            "BR2_PACKAGE_PORTABLE=y\n"
+        )
         buildroot_script = repo_root / "buildroot.external/scripts/layer3-build.sh"
         buildroot_script.write_text("#!/bin/sh\nexit 0\n")
         spec = MULTI_IMAGE.ImageSpec(

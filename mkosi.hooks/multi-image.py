@@ -375,7 +375,7 @@ def build_layer3_dependencies(repo_root: Path, specs: Sequence[ImageSpec]) -> No
     if os.environ.get("LAYER3_RECONFIGURE", "0") == "1":
         raise BuildError(
             "LAYER3_RECONFIGURE=1 is a configuration-only operation and cannot be combined "
-            "with the full image build; reconfigure each Layer 3 portable with its standalone target first"
+            "with the full image build; omit it to let the image pipeline reconcile Layer 3 configuration automatically"
         )
     layer3_script = repo_root / "buildroot.external/scripts/layer3-build.sh"
     if not layer3_script.is_file():
@@ -398,6 +398,35 @@ def build_layer3_dependencies(repo_root: Path, specs: Sequence[ImageSpec]) -> No
                 "LOG_DIR": str(log_dir),
             }
         )
+
+        portable_config = (
+            repo_root
+            / "buildroot.external/configs/portables"
+            / f"{portable}_defconfig"
+        )
+        current_config_hash = layer3_config_input_hash(layer2_output, portable_config)
+        if layer3_configuration_needs_reconfigure(
+            output_root, portable, current_config_hash
+        ):
+            configure_env = env.copy()
+            configure_env["LAYER3_RECONFIGURE"] = "1"
+            print(
+                f"\n=== Layer 3 configuration changed: reconfiguring {portable} ===",
+                flush=True,
+            )
+            # The helper's configuration-only mode preserves the previous
+            # Kconfig snapshot, rebuilds the merged Layer 2 + portable config,
+            # validates it and records a pending fingerprint. The normal build
+            # immediately below consumes that pending fingerprint.
+            subprocess.run(
+                ["bash", str(layer3_script)],
+                cwd=repo_root,
+                env=configure_env,
+                check=True,
+            )
+
+        # Keep the actual build pass distinct from the configuration-only pass.
+        env["LAYER3_RECONFIGURE"] = "0"
         print(f"\n=== Building declared Layer 3 dependency: {portable} ===", flush=True)
         subprocess.run(["bash", str(layer3_script)], cwd=repo_root, env=env, check=True)
 
@@ -419,6 +448,64 @@ def build_layer3_dependencies(repo_root: Path, specs: Sequence[ImageSpec]) -> No
                 env=payload_env,
                 check=True,
             )
+
+
+def layer3_config_input_hash(layer2_output: Path, portable_config: Path) -> str:
+    """Return the exact fingerprint used by layer3-build.sh."""
+    paths = (layer2_output / ".config", portable_config)
+    records: list[str] = []
+    for path in paths:
+        resolved = path.resolve()
+        if path.is_symlink() or not resolved.is_file():
+            raise BuildError(f"Layer 3 configuration input is missing or unsafe: {path}")
+        try:
+            digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise BuildError(f"Cannot read Layer 3 configuration input {path}: {exc}") from exc
+        # sha256sum emits '<digest><two spaces><absolute path><newline>'.
+        # The shell helper hashes the concatenated output of both input files.
+        records.append(f"{digest}  {resolved}\n")
+    return hashlib.sha256("".join(records).encode("utf-8")).hexdigest()
+
+
+def layer3_configuration_needs_reconfigure(
+    output_root: Path, portable: str, current_hash: str
+) -> bool:
+    """Detect an outdated or unverified persistent Layer 3 Kconfig."""
+    slug = portable.replace("_", "-")
+    output = output_root / "portables" / slug
+    pending = output / ".layer3-config-pending.sha256"
+    saved = output / ".layer3-config-input.sha256"
+
+    for path in (pending, saved):
+        if path.is_symlink():
+            raise BuildError(f"Refusing symlinked Layer 3 configuration fingerprint: {path}")
+        if path.exists() and not path.is_file():
+            raise BuildError(f"Layer 3 configuration fingerprint is not a regular file: {path}")
+
+    # A pending fingerprint means the config-only pass completed previously
+    # but the corresponding portable build did not yet consume it.
+    fingerprint = pending if pending.is_file() else saved
+    if fingerprint.is_file():
+        try:
+            recorded_hash = fingerprint.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError) as exc:
+            raise BuildError(f"Cannot read Layer 3 configuration fingerprint {fingerprint}: {exc}") from exc
+        if len(recorded_hash) != 64 or any(ch not in "0123456789abcdef" for ch in recorded_hash):
+            raise BuildError(f"Invalid Layer 3 configuration fingerprint: {fingerprint}")
+        return recorded_hash != current_hash
+
+    # Existing persistent Kconfig without a fingerprint cannot be proven to
+    # match the current Layer 2 base. Reconcile it automatically when the
+    # current OverlayFS layout is present. First-time builds still use the
+    # helper's normal initial merge path.
+    persistent_config = (
+        output_root
+        / "portables/_overlay-workspaces"
+        / slug
+        / "build/upper/buildroot-config/.config"
+    )
+    return (output / ".config").is_symlink() and persistent_config.is_file()
 
 
 def clean_generated_artifacts(repo_root: Path) -> None:
