@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+        bool "python-ovos-spec-tools"
+        depends on BR2_PACKAGE_PYTHON3
+        select BR2_PACKAGE_PYTHON_LINGUATAG
+        help
+          Reference implementation of the OpenVoiceOS formal
+          specifications.
+
+          Provides intent template expansion, locale resource
+          loading, dialog rendering, prompt rendering, message
+          envelopes, session handling and locale linting.

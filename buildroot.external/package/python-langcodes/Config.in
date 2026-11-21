@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PYTHON_LANGCODES
+    bool "python-langcodes"
+    depends on BR2_PACKAGE_PYTHON3
+    help
+      Tools for labeling human languages with IETF language tags.
+
+      https://github.com/georgkrause/langcodes

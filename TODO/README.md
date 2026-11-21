@@ -23,6 +23,7 @@ A TODO document may elaborate an implementation but must not silently redefine a
 | [`LAYER2-4-IMPLEMENTATION-RESEARCH.md`](LAYER2-4-IMPLEMENTATION-RESEARCH.md) | Layer 2 Runtime, Layer 3 Portable Services, Layer 4 skills/plugins, artifact trust and update mapping | Architecture direction recorded; Runtime/Portable Service prototype and several execution/update choices remain open. |
 | [`OVOS-SEED-ENGINEERING.md`](OVOS-SEED-ENGINEERING.md) | Accepted `OVOS-SEED` destination and the unresolved secure acquisition/population path | Active engineering gate. Destination partition is selected; payload source and population mechanism are not. |
 | [`SYSTEMD-SERVICE-HARDENING.md`](SYSTEMD-SERVICE-HARDENING.md) | Per-service hardening, Portable Service image trust, sysext/confext controls and acceptance tests | Design accepted; implementation and per-service validation remain open. |
+| [`UNSEENET-INTEGRATION.md`](UNSEENET-INTEGRATION.md) | Evaluation of Unseenet, Foundation participation, optional Layer 3 node service, Layer 4 OVOS API integration, security and performance gates | Research plan added; no integration approved. External-host evaluation and upstream engagement are the next steps. |
 
 ## Historical / superseded experiment
 
@@ -46,11 +47,15 @@ A TODO document may elaborate an implementation but must not silently redefine a
 - Mark old proposals as superseded rather than leaving them alongside the current design as if both were available options.
 - Do not mark an item complete because a design or template exists. Require generated-image, runtime, negative-test and recovery evidence appropriate to the task.
 
-
 ## AstrOS comparative research
 
-- [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md) — approved comparison with AstrOS, including TPM2 signed PCR/initrd policy, Verity/image-policy alternatives, sysupdate transfers/features, CI provenance, key rotation, factory reset and implementation acceptance gates.
+- [ASTROS-COMPARATIVE-RESEARCH.md](ASTROS-COMPARATIVE-RESEARCH.md) — approved comparison with AstrOS, including TPM2 signed PCR/initrd policy, Verity/image-policy alternatives, sysupdate, CI provenance, key rotation, factory reset and implementation acceptance gates.
 
-## systemd main-branch research
+## Unseenet integration research
 
-- [SYSTEMD-MAIN-BRANCH-RESEARCH.md](SYSTEMD-MAIN-BRANCH-RESEARCH.md) — review of systemd main-branch commits and PRs, image trust/Verity, repart matching metadata, sysupdate Varlink, io_uring sandboxing, cryptenroll limitations and integration gates.
+- [UNSEENET-INTEGRATION.md](UNSEENET-INTEGRATION.md) — evaluation of Unseenet, Foundation participation, optional Layer 3 node service, Layer 4 OVOS API integration, security and performance gates.
+
+## systemd research and implementation reviews
+
+- [SYSTEMD-MAIN-BRANCH-RESEARCH.md](SYSTEMD-MAIN-BRANCH-RESEARCH.md) — general systemd main-branch audit covering Portable Service trust, Verity, repart metadata, UAPI.16, Varlink, io_uring, TPM2 and related developments.
+- [SYSTEMD-LAYER2-IMPLEMENTATION-REVIEW-2026-11-04.md](SYSTEMD-LAYER2-IMPLEMENTATION-REVIEW-2026-11-04.md) — historical implementation-specific review of the Layer 2 Runtime pipeline, Portable DDI, sysupdate, seed integration and associated systemd requirements.

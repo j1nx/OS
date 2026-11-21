@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Description=OpenVoiceOS Runtime seed partition
+Before=ovos-seed-install.service
+
+[Mount]
+What=/dev/disk/by-partlabel/OVOS-SEED
+Where=/run/ovos_seed
+Type=ext4
+Options=ro,nodev,nosuid,noexec

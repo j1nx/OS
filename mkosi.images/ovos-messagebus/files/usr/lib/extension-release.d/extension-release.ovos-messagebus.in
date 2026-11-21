@@ -1,0 +1,5 @@
+ID=ovos
+VERSION_ID=0.2.0
+ARCHITECTURE=arm64
+SYSEXT_LEVEL=arm64-cortex-a72-v1
+SYSEXT_SCOPE=portable

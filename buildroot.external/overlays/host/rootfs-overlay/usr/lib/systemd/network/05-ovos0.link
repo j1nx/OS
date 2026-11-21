@@ -1,0 +1,5 @@
+[Match]
+OriginalName=ovos0
+
+[Link]
+Property=ID_NET_MANAGED_BY=io.systemd.Network

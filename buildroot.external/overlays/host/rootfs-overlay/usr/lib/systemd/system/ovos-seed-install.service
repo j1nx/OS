@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Description=Install and attach OpenVoiceOS images from OVOS-SEED
+Requires=run-ovos_seed.mount
+After=local-fs.target run-ovos_seed.mount systemd-tmpfiles-setup.service
+RequiresMountsFor=/etc/systemd/system.attached /var/lib/portables
+ConditionPathIsMountPoint=/run/ovos_seed
+ConditionFirstBoot=yes
+Wants=first-boot-complete.target
+Before=first-boot-complete.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/systemd/systemd-sysupdate --component-all --transfer-source=/run/ovos_seed update
+RemainAfterExit=yes

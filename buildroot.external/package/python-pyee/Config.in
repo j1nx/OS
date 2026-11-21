@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_PYEE
+        bool "python-pyee"
+        depends on BR2_PACKAGE_PYTHON3
+        select BR2_PACKAGE_PYTHON_TYPING_EXTENSIONS
+        help
+          Python implementation of Node.js-style EventEmitter.
+
+          Supports synchronous, asyncio and threaded event emitters.

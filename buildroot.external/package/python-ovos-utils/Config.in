@@ -1,0 +1,18 @@
+config BR2_PACKAGE_PYTHON_OVOS_UTILS
+        bool "python-ovos-utils"
+        depends on BR2_PACKAGE_PYTHON3
+        select BR2_PACKAGE_PYTHON_PEXPECT
+        select BR2_PACKAGE_PYTHON_REQUESTS
+        select BR2_PACKAGE_PYTHON_JSON_DATABASE
+        select BR2_PACKAGE_PYTHON_KTHREAD
+        select BR2_PACKAGE_PYTHON_WATCHDOG
+        select BR2_PACKAGE_PYTHON_PYEE
+        select BR2_PACKAGE_PYTHON_COMBO_LOCK
+        select BR2_PACKAGE_PYTHON_RICH_CLICK
+        select BR2_PACKAGE_PYTHON_RICH
+        select BR2_PACKAGE_PYTHON_DATEUTIL
+        select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+        help
+          Collection of shared utility libraries for OpenVoiceOS.
+
+          https://github.com/OpenVoiceOS/ovos_utils

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Documentation=https://openvoiceos.github.io/ovos-docker/about/what-is-it/
+Description=Open Voice OS - Meta service
+Requires=ovos-seed-install.service
+After=network-online.target ovos-seed-install.service
+Wants=getty-pre.target
+Before=getty-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target
