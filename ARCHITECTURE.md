@@ -1,901 +1,1289 @@
-# OpenVoiceOS Immutable OS Architecture
-
-**Document type:** GitHub issue body  
-**Status:** PARTIAL — target contracts defined; production acceptance tests remain open  
-**Primary target:** Raspberry Pi 4 / BCM2711, aarch64 / Cortex-A72 (Raspberry Pi 5 and x86_64 are follow-on targets)  
-**Build:** Buildroot + br2-external → mkosi/systemd-repart  
-**Image:** GPT/DDI image; immutable EROFS `/usr`  
-**Boot:** Raspberry Pi firmware → EDK2 UEFI → systemd-boot → UKI  
-**Runtime:** Raspberry Pi Linux `rpi-7.3.y` (RC7-era kernel reported booting); a PREEMPT_RT candidate is built and boots in QEMU; physical-hardware and performance acceptance remain open; systemd  
-**Milestone:** M0–M13 architecture contracts  
-**Reviewed:** 2026-10-30  
-**Related documents:** README.md (project overview), DEVELOPMENT.md (technical implementation status), ROADMAP.md, SECURITY.md, TODO/SYSTEMD-SERVICE-HARDENING.md, ENCRYPTION.md, PERFORMANCE.md, COMPRESSION.md, TODO/IMAGE-UPDATE-CHAIN.md
-
----
+# OpenVoiceOS OS Architecture
 
 ## 1. Architectural intent
 
-OpenVoiceOS should behave as an appliance rather than as a general-purpose Linux distribution. The architecture therefore optimises for a small immutable platform, explicit ownership, predictable startup, controlled updates and service-level containment.
+OpenVoiceOS OS is a purpose-built Linux operating system for dedicated OpenVoiceOS devices. It provides an immutable, modular and maintainable platform on which the OpenVoiceOS framework and its associated services can operate.
 
-The major engineering issue is not lack of components; it is that the boundaries between components need to become explicit, testable contracts.
+The architecture separates operating-system functionality, shared application runtime dependencies, service-specific software and user-managed application extensions into distinct layers. Each layer has a defined purpose, filesystem ownership and lifecycle.
 
-The six principal interfaces are:
+The system consists of four layers:
 
-```text
-Buildroot <-> mkosi
-initrd <-> host machine-id
-first-boot machine-id <-> persistent root
-host <-> Runtime ABI
-Runtime <-> Portable Service
-image <-> trust / integrity
-```
+- **Layer 1 — Host OS:** The bootable Linux foundation, providing the kernel, systemd, hardware integration and platform services.
+- **Layer 2 — OVOS Runtime:** A shared Python runtime, standard library and common native dependencies used by OpenVoiceOS services.
+- **Layer 3 — OVOS Service Extensions:** Immutable, service-specific software and dependencies composed with the shared Runtime.
+- **Layer 4 — User Application Environment:** User-managed Python virtual environments containing additional skills, plugins and their dependencies, stored within the persistent OVOS user home according to XDG conventions. The intended model provides each OVOS Portable Service with its own virtual-environment overlay for that service's skills or plugins. Where a particular skill or plugin requires dependencies that conflict with those of the shared Runtime, its Portable Service or its service-level virtual environment, it can additionally be given a dedicated virtual environment with independently managed dependencies.
 
-Each interface must have an acceptance test before the architecture is considered frozen.
+systemd provides the service management and integration framework connecting these layers. It manages the lifecycle, execution environment, resource allocation and security boundaries of the individual services.
 
----
+Buildroot is responsible for producing the target software and its dependencies. mkosi and systemd-repart compose the resulting system and service images. Immutable software artifacts are kept separate from mutable configuration, application data and user state.
+
+This separation allows the operating system, shared runtime and individual services to remain independently maintainable while providing users with the ability to extend their OpenVoiceOS installation without modifying the immutable system or service images.
 
 ## 2. Layered architecture
 
+The OpenVoiceOS OS architecture is organised into four logical layers. Each layer has a distinct responsibility and lifecycle. Together, they provide the platform, shared application runtimes, service implementations and user-managed extensions required by an OpenVoiceOS device.
+
 ```text
-+-----------------------------------------------------------+
-|                OpenVoiceOS application                    |
-|  ovos-core / skills / Persona / HiveMind / applications  |
-+------------------------------+----------------------------+
-                               |
-                         stable APIs
-                               |
-+------------------------------v----------------------------+
-|                OVOS Platform Layer                        |
-| capabilities / roles / health / hardware profiles        |
-+------------------------------+----------------------------+
-                               |
-+------------------------------v----------------------------+
-|               OVOS Runtime / Services                     |
-| Python + shared native deps + Portable Services           |
-+------------------------------+----------------------------+
-                               |
-+------------------------------v----------------------------+
-|                Linux service platform                     |
-| systemd / udev / D-Bus / NetworkManager / PipeWire /     |
-| WirePlumber / BlueZ / kmod / journald / cgroup v2        |
-+------------------------------+----------------------------+
-                               |
-+------------------------------v----------------------------+
-|                       Linux kernel                        |
-|         Raspberry Pi Linux 7.3 (PREEMPT_RT candidate booted in QEMU; physical acceptance pending)      |
-+------------------------------+----------------------------+
-                               |
-+------------------------------v----------------------------+
-|                  Raspberry Pi platform                    |
-| firmware / EDK2 / BCM2711 / I2S / USB / PCIe / GPIO      |
-+-----------------------------------------------------------+
++------------------------------------------------------------------+
+| Layer 4 — User Application Environments                            |
+|                                                                  |
+| Persistent Python virtual environments under /home/ovos          |
+|                                                                  |
+|   Per-service environments for skills and plugins                |
+|   Optional dedicated environments for individual skills/plugins |
++------------------------------------------------------------------+
+                  | Python package and module resolution
+                  |
++------------------------------------------------------------------+
+| Layer 3 — OVOS Service Components                                  |
+|                                                                  |
+|   ovos-messagebus     ovos-listener                               |
+|   ovos-audio          ovos-media                                  |
+|   ovos-core           ovos-phal                                   |
+|   ovos-admin-phal     ovos-gui                                    |
+|                                                                  |
+| Immutable service-specific software, dependencies and units     |
++------------------------------------------------------------------+
+                  | Composed with the applicable Layer 2 runtime
+                  |
++------------------------------------------------------------------+
+| Layer 2 — OVOS Runtime                                             |
+|                                                                  |
+| Shared Python runtime and common application dependencies        |
+|   Python interpreter and standard library                        |
+|   Shared Python packages and native libraries                    |
++------------------------------------------------------------------+
+                  |
+                  +-----------------------------------------------+
+                  | Optional GUI runtime                           |
+                  v                                                |
++------------------------------------------------------------------+
+| Layer 2 — OVOS GUI Runtime (optional)                              |
+|                                                                  |
+| WPE WebKit and shared GUI / rendering dependencies               |
+| Used by GUI-capable applications and services                    |
++------------------------------------------------------------------+
+                  |
+                  v
++------------------------------------------------------------------+
+| Layer 1 — Host OS                                                  |
+|                                                                  |
+| Linux kernel, systemd, hardware integration and platform services |
+| Network, audio, device management, storage and security          |
++------------------------------------------------------------------+
+                  |
+                  v
+             Hardware platform
 ```
 
-The implementation target is selected: a separately built Layer 2 Runtime serves as the base image for Layer 3 Portable Service extension images. On 2026-10-20, the project selected raw disk-image artefacts using EROFS plus Verity for Runtime/service images (A2), rather than a directory-backed production format. This is an accepted direction, not a claim that the image pipeline is implemented or production-validated. The project systemd/mkosi versions, metadata, image-policy enforcement, ABI boundary, isolation, update/rollback behaviour and performance still require prototype validation.
+### 2.1 Layer responsibilities
 
-**Portable Service image-format gate:** the systemd 262 `portablectl(8)` page describes raw service images as MBR/GPT disk images with filesystem partitions, while upstream `PORTABLE_SERVICES.md` also documents a single-filesystem raw image. Given the selected EROFS + Verity policy, the first candidate must be a systemd-recognized GPT DDI with a supported data filesystem and matching Verity/authentication partitions. Resolve the documentation difference by testing the exact pinned build; do not assume a naked EROFS `.raw` is sufficient. Record accepted partition types, Verity/signature arrangement, image-policy and `systemd-dissect`/`portablectl` results before production freeze.
+Each layer owns a specific part of the operating environment:
 
----
+- **Layer 1 — Host OS** owns the physical device, Linux kernel, hardware integration and system-level services. It provides the foundation on which the OVOS Runtime and optional GUI Runtime operate, and manages the lifecycle of their services.
+- **Layer 2 — OVOS Runtime** provides the common application runtime used by OVOS services. It contains the Python interpreter, standard library, shared Python packages and common native dependencies.
+- **Layer 2 — OVOS GUI Runtime** is an additional, optional runtime for graphical functionality. It provides WPE WebKit and the shared libraries and supporting components required for embedded web rendering and GUI applications. It is kept separate from the regular OVOS Runtime so that headless installations do not need to include the GUI stack.
+- **Layer 3 — OVOS Service Components** provide the immutable, service-specific software and dependencies for individual OVOS services. They are composed with the relevant Layer 2 runtime rather than duplicating shared runtime dependencies.
+- **Layer 4 — User Application Environments** provide writable Python environments in which users can install and manage skills, plugins and additional dependencies without modifying the immutable Host OS, Runtime or Service Component images.
+
+The intended Layer 3 service set consists of:
+
+- `ovos-messagebus`
+- `ovos-listener`
+- `ovos-audio`
+- `ovos-media`
+- `ovos-core`
+- `ovos-phal`
+- `ovos-admin-phal`
+- `ovos-gui`
+
+This list describes the intended service architecture. It does not imply that every component is already implemented or packaged in the current repository. The current Layer 3 implementation provides `ovos-messagebus`; the remaining components are part of the intended service set and will be integrated as their implementations mature.
+
+### 2.2 Runtime composition
+
+Layer 2 provides the base runtime environment for the OVOS service components. The regular OVOS Runtime is deployed as a systemd Portable Service image.
+
+Layer 3 service images add the files required by their corresponding services to the applicable runtime. In the current implementation, the `ovos-messagebus` Layer 3 payload is packaged as a system extension (sysext) and attached to the OVOS Runtime Portable Service. It is therefore not a second, self-contained copy of the complete Python runtime, and it is not attached directly to the Host OS through the host's systemd-sysext mechanism.
+
+The optional OVOS GUI Runtime is a separate Layer 2 runtime for graphical and web-rendering dependencies, including WPE WebKit. GUI-capable Layer 3 components can use this runtime where required. Its optional nature allows the same underlying Host OS and regular OVOS Runtime architecture to support headless devices without carrying the WPE stack.
+
+The packaging and attachment relationship between the GUI Runtime and `ovos-gui` will be finalised as that runtime is implemented. The architectural separation does not require the GUI Runtime to be present on devices or profiles that do not provide a local graphical interface.
+
+### 2.3 User environment composition
+
+Layer 4 is separate from the immutable filesystem composition of Layers 1–3.
+
+Each OVOS Portable Service is intended to have its own Python virtual-environment overlay for its skills or plugins. For example, `ovos-core` has an environment for skills, while `ovos-phal` and `ovos-listener` have environments for their respective plugins.
+
+Where an individual skill or plugin requires dependencies that conflict with packages provided by the shared Runtime, its service component or its service-level environment, it can additionally use a dedicated virtual environment with independently managed dependencies.
+
+These environments participate in Python package and module resolution. They are not filesystem extensions, systemd sysext images or independent security boundaries, and they do not modify the underlying Runtime or Service Component images.
+
+The directory layout, dependency resolution, environment creation and lifecycle of these environments are described in Sections 2.3 and 4.4.
+
+### 2.4 Layer lifecycle and immutability
+
+Layers 1–3 are built and distributed as software artifacts. Their contents are immutable during normal operation and are updated through the operating-system image and component deployment mechanisms.
+
+Layer 4 is mutable user data. Its contents are stored independently of the immutable software images, allowing user-installed skills, plugins and their Python dependencies to be managed without rebuilding or modifying those images.
+
+The optional GUI Runtime has an independent deployment and update lifecycle. Headless devices therefore remain free of WPE and other graphical dependencies.
+
+This separation allows the Host OS, regular Runtime, optional GUI Runtime, individual Service Components and user-managed application environments to evolve according to their respective lifecycles, while maintaining explicit compatibility requirements between them.
 
 ## 3. Capability ownership
 
-The governing rule is:
+The architecture follows one governing rule:
 
-> **One provider per capability, explicit ownership, no accidental duplicates.**
+> **One authoritative provider per capability, explicit ownership, and no accidental duplicates.**
 
-| Capability | Authoritative owner | Notes |
+Each system capability has a clearly defined owner. Other components consume its interfaces without independently managing the same resource or introducing a competing implementation. This avoids conflicting state, ambiguous lifecycle management and unnecessary duplication.
+
+| Capability | Authoritative owner | Ownership boundary |
 |---|---|---|
-| PID 1 | systemd | No BusyBox init |
-| Devices | systemd-udev | udev discovers facts; platform policy binds roles |
-| Logging | journald | Avoid second system logging daemon |
-| Timers | systemd timers | Scheduled work should use the same control plane |
-| Users/groups at image build | Buildroot users table | Deterministic image creation |
-| Runtime users/groups | systemd-sysusers | Service identities |
-| Physical network interfaces / Wi-Fi | NetworkManager | Owns physical links and their configuration; existing OVOS components may consume NetworkManager APIs |
-| OVOS internal virtual links | systemd-networkd | Owns only explicitly assigned OVOS-created virtual links/bridges; never co-manages a physical link |
-| Wi-Fi authentication | selected NM backend | Exact implementation to be fixed in Buildroot config |
-| Bluetooth | BlueZ | PipeWire/WirePlumber consumes the graph |
-| Audio | ALSA + PipeWire + WirePlumber | OVOS sees logical roles |
-| Kernel modules | kmod | Keep module ownership explicit |
-| Core utilities | uutils where compatible | GNU fallback during migration |
-| Additional low-level utilities | selected util-linux / procps-ng | Only where a real runtime dependency exists |
-| System IPC | D-Bus | Not a replacement for OVOS messagebus |
-| OVOS application IPC | OVOS messagebus | Local-only by default |
-| Image construction | Buildroot + mkosi | Buildroot produces target software; mkosi composes image |
-| GPT partitioning | systemd-repart | Immutable DDI layout |
-| Boot artifact | UKI | Signed bootable unit |
-| Updates | systemd-sysupdate | Base/service/update metadata must converge |
-| OS extensions | systemd-sysext | Host-visible `/usr` additions |
-| Configuration extensions | systemd-confext | Configuration should be replaceable independently |
-| Service packaging | Portable Services | Primary service packaging model |
-| Secondary OS / compatibility | systemd-nspawn | Not the normal OVOS daemon packaging boundary |
-| Shell | Bash initially; Dash benchmark candidate | No silent change until scripts are audited |
+| PID 1 and service lifecycle | systemd | Starts, stops and supervises host services and OVOS Portable Services. |
+| Service execution environment | systemd Portable Services | Provides the lifecycle and execution boundary for the OVOS Runtime and its services. |
+| Runtime filesystem composition | systemd Portable Services and systemd-sysext | The Runtime is the Portable Service base; service-specific Layer 3 sysext images extend that Runtime. They are not attached to the Host `/usr` by default. |
+| Host device discovery | systemd-udev | Discovers devices and exposes device properties. Higher-level platform policy decides how discovered devices are used. |
+| Kernel module management | kmod, coordinated by the kernel and systemd | Loads and manages kernel modules; individual OVOS services do not independently own module lifecycle. |
+| System logging | systemd-journald | Collects host and service logs, avoiding the need for a second general-purpose system logging daemon. |
+| Scheduled system work | systemd timers | Owns system-level scheduled activation rather than introducing independent cron-style schedulers by default. |
+| Build-time users and groups | Buildroot users table | Creates deterministic users and groups required in the built image. |
+| Runtime users and groups | systemd-sysusers | Creates service identities and groups at system initialization where they are not already provided by the image. |
+| Physical network interfaces and Wi-Fi | NetworkManager | Owns physical links, Wi-Fi connections and their configuration. OVOS components may consume its supported APIs. |
+| OVOS internal virtual network | systemd-networkd | Owns explicitly assigned OVOS-created virtual links and bridges, separate from the physical interfaces managed by NetworkManager. |
+| Wi-Fi authentication | NetworkManager's selected backend | Authentication is managed through NetworkManager and its configured backend, not by a second independent network manager. |
+| Bluetooth | BlueZ | Owns Bluetooth controller and protocol management. Audio components consume Bluetooth audio through the audio stack. |
+| Audio devices and routing | ALSA, PipeWire and WirePlumber | ALSA provides the kernel-facing device interface; PipeWire manages the media graph and WirePlumber applies session and device policy. OVOS services consume logical audio interfaces. |
+| System IPC | D-Bus | Provides host and desktop/system service IPC. It is not a replacement for the OVOS Messagebus. |
+| OVOS application IPC | OVOS Messagebus | Provides communication between OVOS application services. It is local to the device by default and is distinct from D-Bus. |
+| Core command-line utilities | Selected Buildroot packages, including uutils where compatible | The target image includes only the required utilities. GNU implementations remain available where compatibility requires them. |
+| Additional low-level utilities | Selected util-linux and procps-ng packages | Included only where a real system or runtime dependency exists. |
+| Shell and scripting | Bash initially; Dash may be evaluated separately | Shell selection is governed by compatibility with the scripts included in the target image. Any change requires an audit of those scripts. |
+| Target software and dependencies | Buildroot and br2-external | Produces the target software, toolchain-dependent packages and root filesystem inputs. |
+| Image composition | mkosi | Composes the Buildroot outputs and other declared inputs into deployable images. |
+| GPT partition layout | systemd-repart | Defines and provisions the disk partition layout according to the image and first-boot contracts. |
+| Bootable kernel artifact | UKI tooling and systemd-boot | The UKI combines the kernel, initrd and boot metadata into the signed boot artifact selected by the boot manager. |
+| Versioned artifact updates | systemd-sysupdate | Installs versioned Host, Runtime and service artifacts according to their declared transfer components. Activation and health validation remain separate responsibilities. |
+| Runtime service packaging | systemd Portable Services | Provides the Portable Service image and service lifecycle integration for the OVOS Runtime. |
+| Layer 3 service additions | systemd-sysext, attached to the OVOS Runtime | Adds immutable service-specific files to the Runtime filesystem. This is distinct from attaching extensions to the Host OS. |
+| Independently managed configuration additions | systemd-confext, where adopted | Provides configuration extensions without modifying the immutable base configuration; adoption is determined separately for each configuration domain. |
+| Secondary OS and compatibility workloads | systemd-nspawn | Available for explicitly justified container use cases; it is not the normal packaging boundary for OVOS daemons. |
 
 ### 3.1 Network ownership domains
 
-NetworkManager and `systemd-networkd` have intentionally separate ownership domains. NetworkManager owns physical interfaces and Wi-Fi. `systemd-networkd` is reserved for OVOS-created internal virtual links/bridges used by portable workloads. No interface may be configured by both managers; link creation, routing, addressing, DHCP and DNS responsibilities must be explicit for each domain.
+NetworkManager and `systemd-networkd` have deliberately separate ownership domains:
 
-Use RFC1918 CIDR notation rather than legacy classful-network labels. The current address-plan direction is to allocate OVOS-internal links from a non-overlapping slice of `172.16.0.0/12`. A physical site may use `192.168.0.0/16`, but that range is not guaranteed to be non-conflicting in the field. Final subnet allocation, collision detection and configurable overrides remain open implementation work.
+- NetworkManager owns physical network interfaces, including Ethernet and Wi-Fi, and manages their connectivity and configuration.
+- `systemd-networkd` owns only explicitly assigned OVOS-created internal virtual links and bridges used by portable workloads.
+
+Each interface belongs to one manager. Link creation, addressing, routing, DHCP and DNS responsibilities are assigned explicitly within each network domain. OVOS services that need physical network configuration use the NetworkManager interface rather than configuring physical devices directly.
+
+Network ranges are expressed in CIDR notation. The internal OVOS network is allocated from the private `172.16.0.0/12` range. The current implementation configures the `ovos0` bridge as `172.31.255.1/24`; this is an implementation detail within that broader address-space allocation, not a claim that every deployment must use the same subnet. Physical networks commonly use `192.168.0.0/16`, but that range is not guaranteed to be non-conflicting in the field. Final subnet allocation, collision detection and configurable overrides remain part of the network design.
+
+### 3.2 System IPC and OVOS application IPC
+
+D-Bus and the OVOS Messagebus serve distinct purposes:
+
+- D-Bus is the system IPC mechanism used by system services and platform components, including interactions with NetworkManager and other host services.
+- The OVOS Messagebus is the application-level communication mechanism used by OVOS services to exchange OVOS messages and events.
+
+The OVOS Messagebus is neither a replacement for D-Bus nor a general-purpose proxy for Host administration. Access to privileged host capabilities remains mediated by the owning host service and its defined API. Conversely, OVOS application services should not introduce a second, competing application messagebus when the OVOS Messagebus is the designated communication layer.
+
+### 3.3 Service and capability boundaries
+
+An OVOS service may consume capabilities owned by another component, but it does not thereby become the owner of those capabilities. For example, an OVOS audio service can request playback or capture through the audio interfaces, while PipeWire and WirePlumber remain responsible for the audio graph and session policy. Similarly, an OVOS network-related PHAL plugin may request or inspect network configuration through NetworkManager, but it does not take ownership of the physical network interface.
+
+This ownership model also applies to graphical services. WPE and the optional OVOS GUI Runtime provide rendering capabilities; an OVOS GUI application consumes those capabilities but does not become responsible for managing the Host OS display stack or the lifecycle of the WPE runtime itself.
 
 ---
 
 ## 4. Filesystem model
 
-The intended filesystem contract is:
+The filesystem architecture separates immutable operating-system software from persistent configuration, application state and user data.
 
-```text
-/usr      immutable OS payload
-/etc      controlled configuration
-/var      persistent installation state
-/home     persistent user state
-/run      volatile runtime state
-/boot     boot-artifact controlled content where required
-```
+The principal filesystem ownership model is:
 
-Persistent state is a confidentiality boundary as well as an integrity/availability boundary. The target is per-device LUKS2 around the persistent Btrfs root `/` (protecting `/etc` and the `/var` subvolume) and an independent LUKS2 `/home` volume. Production root/home encryption remains blocked until a fully unattended device-specific unlock, recovery and provisioning design is tested against the EDK2/UEFI/UKI boot chain. Sensitive secrets must not be placed in the generic image, immutable `/usr/share/factory` defaults, the ESP, or a tracked build-time passphrase file. The final Portable Service content boundary (`OVOS-CONTENT` versus `/var/lib`) remains open.
+| Path | Purpose | Lifecycle |
+|---|---|---|
+| `/usr` | Immutable operating-system and application software | Updated through versioned image artifacts |
+| `/etc` | Machine-specific system configuration | Persistent and managed independently of immutable `/usr` |
+| `/var` | Persistent system and application state | Writable; implemented as a Btrfs subvolume within the root filesystem |
+| `/home` | Persistent user data and user-managed application environments | Writable; separate Btrfs filesystem |
+| `/run` | Runtime state, sockets and transient data | Volatile; recreated during boot |
+| `/boot` | Boot artifacts, including UKIs | Managed by the boot and update lifecycle |
+| `/efi` | EFI System Partition and firmware boot files | Managed by the boot image lifecycle |
+| `/run/ovos_seed` | Read-only access to the OVOS seed partition when mounted | Used for bootstrap and component installation |
 
-The production target is an immutable `/usr`, initially represented through EROFS in the image architecture. 
+### 4.1 Immutable system filesystem
 
-### 4.1 Artifact-specific compression policy (AD-21)
+The production target uses an immutable `/usr` filesystem.
 
-Compression is selected per artifact and access pattern; there is no blanket “Zstandard everywhere” or “LZ4 everywhere” rule. The latest available implementation-baseline report records `Compression=zstd` in the `/usr` repart definition, so that is the reported current baseline to reproduce first. Compare it with LZ4/LZ4HC at the default small physical clusters (normally 4 KiB), because the dominant concern includes cold/random reads of small files. LZ4HC is worth measuring because stronger encoding can be performed on the build machine while retaining LZ4-format decoding on the target. The codec winner remains open until target measurements select it.
+The Host OS `/usr` is built by Buildroot and composed by mkosi as an EROFS filesystem protected by dm-verity. The filesystem is mounted read-only and its integrity is verified against the corresponding Verity metadata and trusted root hash.
 
-The initrd is a different workload: compare its current Zstandard configuration with suitable Zstandard levels and LZ4 in the complete boot path. Do not assume changing only the Zstandard level materially improves decode latency. Release/update archives can use a size/build-cost-oriented Zstandard level when they are not on a latency-critical path. Kernel image compression and zswap page compression are separate decisions.
+Runtime and service software are distributed as separate image artifacts rather than being installed by modifying the Host OS `/usr`.
 
-Btrfs compression is a separate writable-storage decision for the persistent root filesystem (which contains `/etc` and the `/var` subvolume) and the separate `/home` filesystem. Benchmark root for startup and small-file/service churn; measure `/var` workloads separately even though `/var` is a subvolume on the same Btrfs filesystem; benchmark `/home` for mixed user data and space savings. Compare no compression, LZO, low-level Zstandard (including `zstd:-5` if supported by the merged kernel), and Zstandard levels 1 and 3; add zlib or higher Zstandard levels only if initial measurements justify them. The documented systemd-repart `Compression=` setting affects initial filesystem population when Btrfs is populated via `CopyFiles=`; it does not by itself establish the mount options used for later runtime writes. Runtime policy must be configured through the actual root/initrd and `/var`/`home` mount path, then verified on the target. Keep root and `/home` independently tunable; `/var` may have different mount/visibility semantics as a subvolume but does not have a separate partition-level compression policy.
+The OVOS Runtime is a separate systemd Portable Service image. Layer 3 service components extend the Runtime through the applicable system extension mechanism. This keeps the Host OS, shared Runtime and individual service software independently replaceable.
 
-The codec, compression level and tool version must be recorded for each compressed artifact. The detailed candidate matrix and acceptance test are maintained in [`COMPRESSION.md`](COMPRESSION.md). This is a proposed direction; concrete production settings remain open until measured on physical RPi4 hardware with the real filesystem, storage medium, page-cache state and dm-verity enabled. Current upstream systemd-repart documentation supports EROFS `Compression=` and `CompressionLevel=` settings (since systemd v256 and v257 respectively) and documents LZ4, LZ4HC, LZMA, DEFLATE, libdeflate and Zstandard. This is the relevant interface for the current Buildroot + br2-external → mkosi/systemd-repart architecture, not the EROFS Kconfig in the historical Buildroot repository link. Actual availability must still be verified against the pinned systemd-repart and `mkfs.erofs` versions and the final target kernel decoder config. The documented repart interface does not expose `--compress-hints`, explicit physical-cluster tuning or all advanced `mkfs.erofs` options; those require separate implementation work. Test codec changes separately from fragments, ztailpacking, dedupe, metadata compression and cluster-size changes.
+### 4.2 Configuration and factory defaults
 
----
+`/etc` contains machine-specific configuration and is persistent across normal software updates.
+
+The immutable Host image provides factory defaults under `/usr/share/factory`. On first boot, systemd tmpfiles rules populate the required configuration and user-home structure from these factory defaults.
+
+Factory content is a source for initial configuration, not the location for ongoing machine-specific state. Changes made during operation belong in the appropriate persistent configuration or state directory.
+
+Immutable factory defaults remain separate from writable machine-specific configuration. Updates to `/usr` therefore leave existing configuration intact.
+
+### 4.3 Persistent system state
+
+The persistent root filesystem is Btrfs. It contains `/etc` and the `/var` Btrfs subvolume.
+
+`/var` stores mutable system state, including installed Portable Service and extension artifacts, system-managed data and service state that must survive reboots.
+
+The current image layout defines a separate persistent root partition and creates `/var` as a Btrfs subvolume within that filesystem. `/var` is therefore not a separate GPT partition or an independently formatted filesystem.
+
+Versioned Runtime and service artifacts are managed through the systemd update and Portable Service mechanisms. Their installation and activation lifecycle must remain separate from the immutable Host `/usr` lifecycle.
+
+### 4.4 Persistent user data
+
+`/home` is a separate persistent Btrfs filesystem.
+
+The `ovos` system user has `/home/ovos` as its home directory. The factory home tree provides the initial directory structure, including the configuration, local share and cache directories used by XDG-compatible applications.
+
+User-managed skills, plugins and their Python virtual environments belong in this persistent user space. They must not be installed into immutable Host, Runtime or Service Extension filesystems.
+
+The home filesystem is also the persistence boundary for Layer 4. Its contents must remain available independently of updates to the Host OS, Runtime and service images.
+
+### 4.5 Boot and seed partitions
+
+The boot layout separates firmware and EFI boot files from the immutable Host `/usr` and persistent system state.
+
+The EFI System Partition contains the Raspberry Pi firmware and EFI boot chain. XBOOTLDR provides the location for systemd-boot UKIs and their versioned lifecycle.
+
+The dedicated `OVOS-SEED` partition provides a separate storage location for bootstrap and component artifacts. When available and validated, it is mounted read-only at `/run/ovos_seed` for installation workflows.
+
+The seed partition is distinct from the persistent `/var` state and from the boot partitions. It must not become a general-purpose writable data store.
+
+The exact seed acquisition, population and recovery lifecycle is defined by the image and update architecture.
+
+### 4.6 Volatile runtime filesystem
+
+`/run` contains volatile runtime data such as sockets, PID files, transient service state and mount points.
+
+Its contents are recreated during boot and must not be used for data that needs to survive a reboot.
+
+Configuration, persistent state, cache and user data reside in their respective persistent locations; `/run` is reserved for volatile runtime data.
+
+### 4.7 Data-at-rest encryption
+
+The target storage architecture uses separate LUKS2 encryption boundaries for persistent root storage and `/home`.
+
+The intended protection boundaries are:
+
+- **Root:** encrypts the persistent root filesystem, including `/etc` and the `/var` subvolume.
+- **Home:** independently encrypts persistent user data, including Layer 4 environments, skills and plugins.
+
+This design keeps user data independently protected from the system state stored on the root filesystem.
+
+However, unattended device-specific unlock, recovery and provisioning have not yet passed the required acceptance tests against the EDK2, UEFI and UKI boot chain. Root and home LUKS2 encryption must therefore be treated as a target architecture, not as an implemented production capability.
+
+No generic image, immutable factory defaults, ESP or tracked build-time configuration may contain device-specific secrets or persistent encryption credentials.
+
+Persistent swap must also not expose plaintext application or user data. The current development design uses an ephemeral encrypted swap mapping with a per-boot random key; this is distinct from persistent LUKS2 storage encryption.
+
+The detailed encryption design and acceptance requirements are maintained in the data-at-rest encryption documentation.
+
+### 4.8 Filesystem compression policy
+
+Compression is selected per filesystem and artifact according to its access pattern and performance requirements. There is no blanket compression policy applied to every filesystem.
+
+The current immutable `/usr` baseline uses EROFS with Zstandard compression. Alternative codecs, including LZ4 and LZ4HC, remain candidates for measurement against the actual target storage and workload.
+
+The persistent Btrfs filesystems require separate evaluation:
+
+- Root and `/var` workloads should be measured for startup behaviour, small-file access and service-state activity.
+- `/home` should be evaluated for mixed user data, application environments and storage efficiency.
+
+The initrd, kernel, update artifacts and zswap have different performance characteristics and must be evaluated independently.
+
+Final codec and compression-level choices must be based on measurements on the target hardware with the production filesystem, storage medium and integrity-verification configuration. The detailed comparison and benchmark requirements are maintained in `COMPRESSION.md`.
 
 ## 5. Buildroot to mkosi contract
 
-Buildroot is authoritative for target software production.
+Buildroot is authoritative for producing target software and its dependencies. mkosi and systemd-repart consume the resulting artifacts and compose them into the final runtime, service and Host OS images.
+
+The boundary between these tools is deliberate:
+
+- **Buildroot** produces target binaries, libraries, Python packages, filesystem trees, kernel artifacts and the required build-host tools.
+- **mkosi** assembles those artifacts into systemd-compatible images, applies the image layout and validation policy, and produces the distributable image artifacts.
+- **systemd-repart** defines and creates the GPT partition layout for disk images.
+- **systemd-sysupdate** manages the installation of versioned image artifacts on the target system.
+
+mkosi is not an alternative target package builder. It must not silently replace Buildroot-produced target binaries or libraries with separately built equivalents.
+
+### 5.1 Build pipeline
+
+The build pipeline consists of three Buildroot build streams, followed by image composition:
 
 ```text
-                    Buildroot
-                        |
-       +----------------+------------------+
-       |                |                  |
-    kernel          rootfs.tar          DTBs
-       |                |                  |
-       |                +------------------+
-       |                           |
-       +---------------------------+
-                                   v
-                                  mkosi
-                                   |
-                                   v
-                            systemd-repart
-                                   |
-                                   v
-                            final GPT image
+                         Buildroot source
+                      (pinned submodule commit)
+                                |
+                +---------------+----------------+
+                |               |                |
+                v               v                v
+          Layer 1 Host    Layer 2 Runtime   Layer 3 Services
+          rpi4_defconfig  ovos_runtime      per-service config
+                |         _defconfig              |
+                |               |                |
+                v               v               v
+          Host rootfs     Runtime rootfs     Layer 3 package
+          kernel/boot     runtime manifests  build and payload
+          host tools      and ABI metadata   staging
+                |               |                |
+                +---------------+----------------+
+                                |
+                                v
+                              mkosi
+                                |
+                +---------------+----------------+
+                |               |                |
+                v               v                v
+             Host disk     OVOS Runtime     Service extensions
+             image         Portable image   sysext images
+                |               |                |
+                +---------------+----------------+
+                                |
+                                v
+                        systemd-repart /
+                        systemd-sysupdate
 ```
 
-The contract must define, for every build:
+Each Buildroot stream has its own output directory and configuration. Layer 2 and Layer 3 share selected build artifacts and package metadata, but their generated software payloads remain separately identifiable.
 
-1. exact Buildroot revision;
-2. target architecture and CPU baseline;
-3. kernel artifact and version;
-4. DTB set and platform metadata;
-5. Raspberry Pi firmware artifact set;
-6. EDK2 firmware artifact and provenance;
-7. initrd contents and ownership;
-8. rootfs tarball contents and expected path model;
-9. mkosi input manifest;
-10. generated GPT/DDI layout;
-11. Verity metadata/signatures;
-12. UKI contents and signing status;
-13. SBOM/provenance identifiers;
-14. compression codec/level/cluster parameters, compressed and uncompressed sizes, and hashes for each relevant artifact.
+### 5.2 Layer 1 — Host OS build output
 
-No downstream image step should silently replace a Buildroot-provided target binary with a separately built equivalent.
+Layer 1 uses the Host Buildroot configuration, currently `rpi4_defconfig`, and produces the bootable Host OS software tree.
 
----
+Its output includes:
+
+- The Host root filesystem archive (`images/rootfs.tar`).
+- The Linux kernel and associated build artifacts.
+- Raspberry Pi boot and device-tree artifacts.
+- Build-host tools required by the image composition process, including mkosi and its supporting utilities.
+
+The Host mkosi image configuration consumes the Buildroot root filesystem archive through `BaseTrees`. Kernel, boot, device-tree, seed-staging and other required inputs are supplied through their respective additional tree and artifact definitions.
+
+mkosi then composes the Host disk image, including the configured boot, `/usr`, Verity and persistent storage partition definitions.
+
+The Host Buildroot output is therefore both a target software artifact source and the source of the host-side tools used to assemble the final image.
+
+### 5.3 Layer 2 — OVOS Runtime build output
+
+Layer 2 is built independently from the Host OS, using `ovos_runtime_defconfig`.
+
+Its Buildroot output is stored separately under:
+
+```text
+buildroot.output/runtime/
+```
+
+The principal image input is:
+
+```text
+buildroot.output/runtime/images/rootfs.tar
+```
+
+This archive contains the shared OVOS application runtime, including the target Python interpreter, standard library, common Python packages and native dependencies.
+
+The Runtime is not a complete bootable Linux system. It does not provide its own kernel or PID 1. Its filesystem layout is prepared for use as a systemd Portable Service base.
+
+The Runtime post-build script establishes the required Portable Service filesystem structure and generates Runtime-specific `os-release` metadata, including the Runtime version, architecture and `SYSEXT_LEVEL`.
+
+After the Buildroot build, the project generates three Runtime manifests:
+
+- `packages.json` — Buildroot package inventory and build identity.
+- `usr-files.json` — filesystem inventory and file metadata for the Runtime `/usr` tree.
+- `runtime-abi.json` — Runtime ABI information, including architecture, glibc, Python version, Python SOABI and inspected ELF dependencies.
+
+Manifest generation uses the Python interpreter from the Layer 2 Buildroot `HOST_DIR`. This is a build-host tool and must not be confused with the Python interpreter installed in the target Runtime.
+
+The manifests provide build-time evidence and input for compatibility analysis. Their presence does not imply that all ABI or application compatibility tests have passed on physical target hardware.
+
+The Runtime root filesystem archive is consumed by the Runtime mkosi definition, which produces a systemd Portable Service image with signed Verity validation.
+
+Any additional Layer 2 runtime, such as the optional OVOS GUI Runtime, must follow the same principle: a separately configured and identifiable Buildroot output, its own runtime metadata and an independently composed image. It must not be silently merged into the regular OVOS Runtime.
+
+### 5.4 Layer 3 — Service-specific Buildroot output
+
+Each Layer 3 service is built against the Layer 2 Runtime rather than as an independent copy of the complete software stack.
+
+Every service has its own Buildroot configuration fragment and output workspace. The Layer 3 build process applies the service-specific configuration on top of the Layer 2 configuration and uses OverlayFS views of the Layer 2 build, per-package and host directories.
+
+This approach allows Buildroot to reuse the common Runtime build results while preserving separate writable state for each service build.
+
+The Layer 3 build process uses Buildroot's per-package directories (PPD) to identify package ownership and installed files.
+
+The resulting service payload is assembled by comparing the target packages selected by the Layer 3 configuration with those already present in Layer 2. Only the Layer 3-specific package files are staged into the service payload. Runtime packages are not copied again.
+
+The payload stager uses package ownership lists to determine which files belong to each package. Python package `RECORD` metadata is checked and regenerated for the staged payload so that the resulting distribution metadata reflects the files actually included in the service image.
+
+Additional service files, such as systemd unit files, and the system extension release metadata are declared separately in the service's mkosi payload manifest.
+
+For example, the current Messagebus payload definition is located at:
+
+```text
+mkosi.images/ovos-messagebus/payload.json
+```
+
+The generated Layer 3 payload is a `/usr`-only filesystem delta stored under:
+
+```text
+buildroot.output/portables/_payloads/<image-id>/rootfs/
+```
+
+The Buildroot portable identity, mkosi image identity and image version are kept separate. This allows Buildroot configuration names, distributable image names and release versions to evolve independently.
+
+The current implementation demonstrates this contract with `ovos-messagebus`; the same model provides the build and packaging pattern for the remaining Layer 3 services.
+
+### 5.5 mkosi image composition
+
+mkosi consumes the Buildroot-produced filesystem artifacts and turns them into systemd-compatible image formats.
+
+The current image definitions establish two different image roles:
+
+| Artifact | mkosi format | Input | Purpose |
+|---|---|---|---|
+| Host OS | `disk` | Layer 1 rootfs and boot/kernel artifacts | Complete bootable operating-system disk image |
+| OVOS Runtime | `portable` | Layer 2 Runtime rootfs archive | Shared Portable Service base |
+| OVOS service component | `sysext` | Staged Layer 3 `/usr` payload | Immutable service-specific Runtime extension |
+
+The Runtime image is built from the Layer 2 `rootfs.tar` as a systemd Portable Service image.
+
+A Layer 3 service image is built from its staged payload as a system extension image. It is attached to the applicable Runtime environment and does not become an independent Portable Service merely because it is distributed as a `.raw` image.
+
+The current Runtime and Messagebus image definitions both request signed Verity validation. The Host disk image has its own Secure Boot and Verity configuration. These image-integrity mechanisms are separate parts of the overall boot and runtime trust chain.
+
+Image identity, version, output format, Runtime relationship and systemd-sysupdate component identity are declared in the mkosi image configuration. They must remain explicit and consistent throughout the build and deployment process.
+
+### 5.6 Artifact staging and image discovery
+
+The mkosi subimage build process stages the generated image artifacts for later installation.
+
+The post-output staging hook:
+
+1. Validates the generated image and its expected identity and version.
+2. Copies the image into the build output's seed-staging directory.
+3. Generates the corresponding systemd-sysupdate transfer definition under the Host image's additional files.
+4. Defines the target location and retention policy for the installed image.
+
+The Host image includes the staged artifacts in the dedicated `OVOS-SEED` partition.
+
+The multi-image build helper discovers image definitions under `mkosi.images` and validates their declared formats, identifiers, versions and Runtime relationships. It also generates the Host-side attachment configuration for service extensions associated with a Portable Service Runtime.
+
+This keeps image discovery and attachment configuration driven by the individual image definitions rather than by a second manually maintained list of service images.
+
+The image staging mechanism does not itself establish that an image is compatible with every installed Runtime or that a service is healthy after activation. Those are separate update and runtime validation responsibilities.
+
+### 5.7 Build identity and artifact provenance
+
+Every distributable artifact must be traceable to the exact inputs used to produce it.
+
+At minimum, the build and release record must identify:
+
+- The exact Buildroot submodule commit.
+- The Buildroot defconfig and effective `.config` used for the build.
+- The target architecture and CPU baseline.
+- The selected toolchain and relevant compiler versions.
+- The package inventory and versions.
+- The generated filesystem inventory and hashes.
+- The Runtime ABI metadata where applicable.
+- The mkosi image ID, version, format and configuration.
+- The Verity and signing policy applied to the image.
+- The final artifact size and cryptographic digest.
+
+The generated Runtime manifests provide part of this evidence today. Build-time inspection and target-side acceptance testing must remain distinguishable. A successful Buildroot or mkosi build is not, by itself, proof that an artifact boots correctly or that its consumers are compatible on the target device.
+
+Release artifacts must be validated as a coherent set of inputs and outputs. In particular, a Layer 3 extension must declare and satisfy the Runtime compatibility contract against which it was built.
+
+### 5.8 Build contract invariants
+
+Buildroot is the authoritative producer of target binaries, libraries and Python packages. mkosi composes and validates those artifacts without rebuilding or substituting target software. Layer 1, Layer 2 and each Layer 3 service retain separate Buildroot output and configuration state, while Layer 3 reuses Layer 2 build results and stages only the service-specific payload.
+
+Each service payload contains only the files needed to extend its Runtime; shared Runtime packages are not duplicated. Every distributable image has an explicit identity, version, output format and update component. Integrity requirements are applied independently to Host, Runtime and service-extension images, and build metadata records the source revisions, configuration and tool versions used to produce each artifact.
+
+A successful image build is evidence that the build process completed, not that the resulting system has passed target acceptance. Boot, ABI, service and hardware validation remain distinct stages. Together, these boundaries keep software production, filesystem staging, image composition and deployment separate while preserving traceability between them.
 
 ## 6. Boot architecture
 
-The production boot chain is:
+The OpenVoiceOS OS uses a UEFI-based boot architecture on the Raspberry Pi 4. The boot process separates platform firmware, UEFI firmware, bootloader, kernel and early userspace responsibilities.
+
+The intended boot chain is:
 
 ```text
-Raspberry Pi firmware
-        |
-        v
-    EDK2 UEFI
-        |
-        v
-   systemd-boot
-        |
-        v
-       UKI
-        |
-        v
- Raspberry Pi Linux 7.3 (PREEMPT_RT candidate booted in QEMU; physical acceptance pending)
-        |
-        v
- systemd PID 1
++--------------------------------------+
+| Raspberry Pi platform firmware       |
+|                                      |
+| start4x.elf / fixup4x.dat             |
+| config.txt and board firmware files |
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| EDK2 UEFI                             |
+|                                      |
+| RPI_EFI.fd                            |
+| ARM64 UEFI platform firmware         |
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| systemd-boot                          |
+|                                      |
+| UEFI boot manager                    |
+| Discovers and selects UKI entries    |
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| Unified Kernel Image (UKI)            |
+|                                      |
+| Linux kernel                         |
+| Initrd                               |
+| Kernel command line                  |
+| Associated boot metadata             |
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| Linux kernel                          |
+|                                      |
+| Hardware initialization              |
+| Device-tree and driver initialization|
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| systemd initrd                        |
+|                                      |
+| Early userspace and storage setup    |
+| Verity and filesystem activation     |
+| Transition to the Host OS            |
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| systemd PID 1 — Host OS               |
+|                                      |
+| Host services and platform lifecycle|
++--------------------------------------+
+                  |
+                  v
++--------------------------------------+
+| OVOS platform initialization          |
+|                                      |
+| Runtime and service activation       |
++--------------------------------------+
 ```
 
-### Required ownership
+### 6.1 Raspberry Pi platform firmware
 
-- **Raspberry Pi firmware:** Buildroot-integrated artifact set.
-- **EDK2:** source-built by the project from upstream source.
-- **TF-A / BL31:** initially consumed as the qualified upstream artifact where required; source-building TF-A is a later reproducibility milestone.
-- **systemd-boot:** explicit bootloader dependency, not an undocumented side effect of another package.
-- **UKI:** deterministic generated artifact containing the exact kernel/initrd/cmdline/os-release payload expected by the platform.
-- **DTBs:** project-owned list, not a single copied file that happens to boot one board revision.
+The Raspberry Pi firmware is responsible for the initial hardware boot and for handing execution over to the UEFI firmware.
 
-**Current evidence (2026-10-18):** a generated image has reached login on physical Raspberry Pi 4 hardware in the earlier baseline, and the current PREEMPT_RT candidate has been built and booted in QEMU. The supplied runtime baseline reports `7.3.0-rc7-ovos-rt` / `#1 SMP PREEMPT_RT`; the exact source-to-image/config provenance still needs reconciliation because a separately supplied merged `.config` was reported with `CONFIG_PREEMPT_RT` unset. System-wide PipeWire services have also passed a QEMU smoke test with separate `audio` and `chat-only` profile builds. These results demonstrate prototype feasibility only. M2 remains incomplete: reproduce the exact build and artifact manifest, audit UKI/initrd inputs, repeat clean cold boots, test the current RT image and audio stack on physical RPi4, and accept Secure Boot and Verity end to end.
+The firmware artifacts are supplied through the Buildroot Raspberry Pi firmware integration. The board-specific `config.txt` configures the ARM64 boot environment and selects `RPI_EFI.fd` as the ARM stub.
 
----
+The current configuration uses, among other settings:
+
+- ARM 64-bit mode.
+- Generic Interrupt Controller support.
+- UART support.
+- The EDK2 firmware image as the ARM stub.
+- The board-specific Raspberry Pi 4 firmware files and device-tree overlays.
+
+Buildroot's post-build process stages the Raspberry Pi firmware files and board configuration into the Host image input tree. mkosi places these files on the EFI System Partition.
+
+The Raspberry Pi firmware remains a separate component from EDK2 and the Linux kernel. Its version and provenance must be traceable to the corresponding Host image build.
+
+### 6.2 EDK2 UEFI firmware
+
+EDK2 provides the UEFI environment used by the operating system bootloader.
+
+The project currently builds the Raspberry Pi 4 EDK2 platform through the Buildroot integration. The generated `RPI_EFI.fd` artifact is staged alongside the Raspberry Pi firmware and selected by `config.txt`.
+
+Where required by the platform firmware, TF-A / BL31 is consumed as a qualified upstream artifact. Building and maintaining this component directly from source is a separate reproducibility milestone.
+
+EDK2 is responsible for providing the UEFI services and firmware interfaces required by systemd-boot. The Linux kernel and OVOS userspace do not replace or directly manage this firmware stage.
+
+The integrity and authentication of the complete firmware-to-UEFI handoff must be validated separately from the Secure Boot verification of the operating-system UKI. The presence of a signed UKI alone does not establish that every earlier firmware stage is authenticated.
+
+### 6.3 systemd-boot
+
+systemd-boot is the UEFI boot manager.
+
+It discovers bootable Unified Kernel Images and provides the handoff from UEFI firmware to the selected operating-system kernel.
+
+The project explicitly selects the systemd-boot Buildroot package rather than relying on an undocumented dependency or an incidental bootloader installation.
+
+The boot architecture separates the two firmware-readable boot partitions:
+
+- **ESP:** contains the Raspberry Pi firmware, EDK2 handoff artifacts and the minimal EFI boot chain, including the UEFI boot manager.
+- **XBOOTLDR:** provides the dedicated location for UKI files and their versioned boot lifecycle.
+
+The current repart configuration defines a 512 MiB FAT EFI System Partition and a 512 MiB FAT XBOOTLDR partition. Both use a firmware-readable filesystem and are intended to reside on the same device.
+
+UKI files are placed below `EFI/Linux` on XBOOTLDR. This keeps operating-system kernel images separate from the Raspberry Pi firmware files.
+
+The final bootloader discovery, entry selection and boot-counting behaviour must be validated against the exact EDK2 and systemd-boot versions used by the project.
+
+### 6.4 Unified Kernel Image
+
+The Unified Kernel Image combines the kernel and the required early-boot payload into a single bootable EFI artifact.
+
+The UKI is generated during mkosi image composition from the Buildroot-produced kernel and the corresponding initrd inputs.
+
+The principal kernel inputs are staged by the Buildroot post-image process:
+
+- The ARM64 Linux kernel image.
+- The complete matching kernel module tree.
+- The Raspberry Pi 4 BCM2711 device-tree files.
+
+The post-image process determines the kernel version from the finalized Buildroot root filesystem archive and verifies that the corresponding module tree contains its `modules.dep` metadata. The kernel image is staged as `vmlinuz` in the matching module directory.
+
+The BCM2711 device-tree files are staged alongside the kernel module tree and supplied to mkosi through the configured device-tree selection.
+
+The resulting UKI contains the kernel, initrd, configured kernel command line and associated boot metadata required by the platform.
+
+The Host mkosi configuration requests Secure Boot signing. The resulting UKI is therefore intended to be authenticated by the UEFI Secure Boot implementation before execution.
+
+The exact UKI content, signing identity, embedded command line and artifact hashes must be recorded and verified as part of release validation.
+
+### 6.5 Kernel and initrd
+
+The Linux kernel is built by Buildroot from the project's selected Raspberry Pi Linux source revision and kernel configuration.
+
+The Host mkosi configuration requests a default initrd and enables a separate kernel-modules initrd.
+
+The initrd configuration is based on the Host Buildroot root filesystem, but removes software that is not required during early boot. This includes development tooling, Python, NetworkManager, PipeWire, WirePlumber and other application or platform components that are unnecessary before the Host OS is mounted.
+
+Kernel modules are supplied through the separate kernel-modules initrd mechanism. This keeps the base initrd independent of a duplicated kernel module tree.
+
+The initrd is responsible for the early userspace operations required to prepare the Host filesystem and transfer control to the normal system environment. Its responsibilities include the required storage discovery, filesystem and integrity activation, and the transition to the persistent Host root.
+
+The initrd must remain small, predictable and independent of the OVOS application runtime. It must not require Python, the OVOS Messagebus or normal OVOS services to complete the boot process.
+
+### 6.6 Kernel command line and filesystem handoff
+
+The Host image configures the kernel command line through mkosi.
+
+The current command line includes:
+
+```text
+root=dissect
+mount.usr=dissect
+rw
+audit=0
+psi=1
+systemd.firstboot=headless
+systemd.ssh_auto=no
+systemd.ssh_listen=[::]:22
+systemd.imds=0
+dm_verity.require_signatures=1
+systemd.verity_usr_options=root-hash-signature=auto
+rd.systemd.mask=dbus.socket
+rd.systemd.mask=dbus.service
+```
+
+The `root=dissect` and `mount.usr=dissect` parameters use systemd's image-discovery and filesystem-mounting mechanisms to locate the persistent root and immutable `/usr` payload.
+
+The immutable Host `/usr` is provided as an EROFS filesystem protected by dm-verity. The signed Verity metadata and configured kernel command line are intended to ensure that the expected filesystem is mounted and its integrity is checked during early boot.
+
+The persistent root filesystem provides writable machine state, including `/etc` and `/var`. The separate `/home` filesystem is managed according to the persistent-storage architecture.
+
+The exact interaction between the selected systemd version, partition discovery, Verity root hashes, signature metadata and the UKI must pass target-level acceptance testing. In particular, the UKI and the selected `/usr` slot must refer to the matching release artifact.
+
+### 6.7 Boot artifact ownership
+
+The ownership of the individual boot components is deliberately separated:
+
+| Component | Responsible subsystem | Artifact source |
+|---|---|---|
+| Raspberry Pi firmware | Buildroot Raspberry Pi firmware integration | Buildroot firmware package |
+| Raspberry Pi board configuration | Project board configuration | `buildroot.external/board/raspberrypi/rpi4/` |
+| EDK2 UEFI | Buildroot EDK2 integration | Project-selected RPi4 EDK2 build |
+| TF-A / BL31 | Qualified platform firmware input where required | Upstream artifact; source-build milestone remains |
+| systemd-boot | Buildroot systemd integration | Explicit systemd-boot package |
+| Linux kernel | Buildroot Linux kernel integration | Project-selected Raspberry Pi Linux revision |
+| Kernel modules | Buildroot Linux kernel installation | Matching kernel module tree |
+| Device trees | Buildroot kernel build | BCM2711 device-tree artifacts |
+| Initrd | mkosi and systemd initrd composition | Host Buildroot root filesystem and kernel module inputs |
+| UKI | mkosi | Kernel, initrd and configured boot metadata |
+| Disk and boot partitions | mkosi and systemd-repart | Project partition definitions |
+
+Boot components are built from the documented source inputs or identified explicitly as qualified external dependencies. Untracked artifacts copied from external release archives are not part of the reproducible boot chain.
+
+### 6.8 Boot validation and acceptance
+
+The project has observed the complete prototype boot sequence from Raspberry Pi firmware through EDK2, systemd-boot, UKI and Linux to systemd PID 1 and a usable login target.
+
+A newer PREEMPT_RT kernel candidate has also been built and booted in QEMU. These results demonstrate that the selected architecture is viable, but do not constitute production acceptance.
+
+Production acceptance covers the complete artifact set, from firmware and kernel through initrd and UKI. It includes reproducible builds from the documented source revisions, recorded hashes and provenance, and inspection of the generated UKI and kernel-modules initrd. The EDK2-to-systemd-boot handoff, UKI discovery and Secure Boot signature validation are verified on the target platform.
+
+Acceptance also verifies that the signed UKI references the matching immutable `/usr` Verity metadata and that the generated GPT image discovers and mounts the root and `/usr` filesystems as designed. Repeated cold boots on physical Raspberry Pi 4 hardware and validation of the selected PREEMPT_RT kernel complete the target-level checks. Production readiness depends on the complete chain passing these checks as one system.
 
 ## 7. Initrd contract
 
-The initrd is a separate product from the host root filesystem.
+The initrd is a temporary early-userspace environment used to prepare the Host OS during boot. It provides the minimal systemd-based environment required for storage discovery, filesystem preparation and the transition to the normal Host operating system.
 
-It must contain only the early-boot functionality required for:
+It is generated separately from the Host root filesystem and embedded in the Unified Kernel Image.
 
-- finding and validating the boot/image layout;
-- mounting or preparing the immutable host;
-- assembling required DDIs;
-- handling early firmware/device discovery;
-- handing off to the host systemd instance.
+### 7.1 Initrd composition
 
-The acceptance test is the real vertical slice, not just a generated artifact.
+The initrd is built by mkosi using the Layer 1 Buildroot root filesystem as its base. The `mkosi.initrd.conf` configuration removes software that is not required during early boot, including Python, development tools, NetworkManager, PipeWire, WirePlumber and graphical components.
 
----
+Kernel modules are supplied through a separate kernel-modules initrd. This keeps the base initrd independent of a duplicated kernel module tree while ensuring that the required modules correspond to the same Buildroot kernel build.
 
-## 8. `/var` and machine identity
+The initrd remains minimal and independent of the OVOS application Runtime. OVOS services, skills, plugins and user-managed environments belong to later boot stages.
 
-This is a first-class architectural problem, not a cosmetic packaging issue. In the selected storage topology, `/var` is a Btrfs subvolume on the persistent root filesystem, not a separate partition/DDI.
+### 7.2 Early boot and storage preparation
 
-The current target has no separate `/var` GPT DDI: `/var` is a Btrfs subvolume within persistent root. The remaining identity contract is first-boot `/etc/machine-id` creation and persistence, clone behaviour, initrd-to-host handoff and first-boot `systemd-repart` idempotence.
+The initrd provides the environment for systemd to discover and prepare the Host storage layout.
 
-### Preferred research sequence
+The boot configuration uses systemd's `root=dissect` and `mount.usr=dissect` mechanisms to locate the persistent root and immutable Host `/usr`. The latter is protected by dm-verity and must be validated before the normal Host environment relies on it.
 
-```text
-A. Native initrd -> host machine-id handoff
-        |
-        +--> credential / environment
-        +--> host adopts ID only when uninitialized
+During first boot, systemd-repart is intended to create the additional partitions defined by the Host's `/usr/lib/repart.d` configuration. This includes the additional A/B `/usr` and Verity slots, persistent Btrfs root filesystem and separate `/home` filesystem. The `/var` directory is created as a Btrfs subvolume within persistent root.
 
-B. Correct systemd machine-id lifecycle with persistent storage
+The factory-image partition definitions and first-boot repartitioning definitions have separate responsibilities. Existing factory partitions must be preserved while missing persistent partitions are created. The exact first-boot ordering and filesystem handoff remain subject to validation against the generated image and pinned systemd version.
 
-C. Per-device factory provisioning
+### 7.3 Transition to the Host OS
 
-D. Explicit relaxed /var discovery
+Once the required filesystems are prepared and mounted, systemd transitions from the initrd to the normal Host operating system.
 
-E. Hardware + installation seed derived identity
-```
+The initrd-specific D-Bus masks in the kernel command line (`rd.systemd.mask=dbus.socket` and `rd.systemd.mask=dbus.service`) apply only to the early-boot environment. Normal Host D-Bus functionality remains available after the transition.
 
-Option D should not be adopted merely because it is easy. It changes an intentional systemd data-integrity/identity invariant and must be evaluated against cloning, foreign partitions, A/B updates, reinstall, removable media, factory reset and malicious partition substitution.
+Normal platform services, first-boot initialization, network and audio services, OVOS Runtime activation and Portable Service installation belong to the Host OS lifecycle, not to the initrd.
 
-### Mandatory test matrix
+In particular, mounting `OVOS-SEED` and installing its available artifacts through systemd-sysupdate are Host responsibilities.
 
-- generic image first boot;
-- reboot;
-- `/var` remount;
-- root update;
-- A/B root switch;
-- cloning before first boot;
-- cloning after provisioning;
-- factory reset;
-- missing or unexpected `/var` subvolume;
-- root Btrfs growth and repart idempotence;
-- initrd ID vs host ID;
-- `sd-repartd` generated `/var`;
-- current project systemd version and a newer validated version.
+## 8. Persistent state and machine identity
 
-The architecture must not be frozen until the test matrix has a documented result.
+Persistent state is separated from the immutable Host software. The persistent root filesystem contains `/etc` and `/var`, while `/home` is provided as a separate Btrfs filesystem.
 
----
+### 8.1 Persistent state
+
+The persistent root filesystem uses Btrfs, with `/var` implemented as a subvolume within that filesystem. `/var` is not a separate GPT partition, filesystem or machine-ID-derived DDI.
+
+The `/var` subvolume contains mutable system state, including Host state and the persistent storage used by Runtime and Portable Service installations. The separate `/home` filesystem holds user data.
+
+This layout keeps persistent configuration and state independent of the immutable Host `/usr`, while retaining a single root storage boundary for `/etc` and `/var`.
+
+### 8.2 Machine identity
+
+Each installed device has its own persistent machine identity, stored in `/etc/machine-id`. The generic factory image does not provide a shared machine identity. The identity is established during first boot and retained across subsequent boots and system updates.
+
+The initrd and Host OS share this identity across the boot transition. The intended systemd integration uses an explicit environment or credential handoff, allowing the Host to adopt the initrd-generated identity when no persistent machine ID exists yet. An already established Host identity remains authoritative.
+
+This follows the machine-ID lifecycle discussed in [systemd issue #36789](https://github.com/systemd/systemd/issues/36789). The issue describes a separate `/var` partition scenario; OVOS uses a Btrfs `/var` subvolume, but the initrd-to-Host identity handoff remains relevant.
+
+### 8.3 First-boot lifecycle
+
+During first boot, `systemd-repart` provisions the persistent root and separate `/home` filesystem according to the Host partition definitions. First-boot setup creates the `/var` Btrfs subvolume and establishes the persistent machine identity.
+
+Subsequent boots reuse the existing filesystems and machine identity. The same identity remains in place during Host A/B updates and slot transitions; updating the immutable `/usr` does not recreate persistent state.
+
+Cloning, factory reset and device reprovisioning have distinct identity semantics. A clone created before provisioning establishes its own identity on first boot. A provisioned device retains its identity during normal operation; a factory reset follows the device reprovisioning lifecycle rather than treating every reboot as a new installation.
+
+The first-boot storage and identity lifecycle is an implementation and validation gate. In particular, initrd-to-Host handoff, interrupted first boot, repartitioning idempotence, cloning and factory-reset behaviour have not yet received full production acceptance.
 
 ## 9. OVOS Runtime architecture
 
-The OVOS Runtime is a separate target product. It is not a second bootable host OS and is not a host `systemd-sysext` by another name. Its implementation target is a Buildroot-created Portable Service base image that can be shared by service-specific Portable Service extension images.
+The OVOS Runtime is a separately built target environment that provides the shared userspace for OVOS Portable Services. It is not a second bootable operating system and is not a Host `systemd-sysext`.
 
-### 9.1 Layer boundaries
+Layer 2 provides the Python runtime, standard library, glibc and shared native dependencies required by OVOS services. Layer 3 supplies the individual service applications and only the additional dependencies that are not already provided by a compatible Runtime.
+
+### 9.1 Runtime boundary
+
+The Runtime has its own filesystem root and userspace. A library available in the Host `/usr` is not automatically available inside a Portable Service root. Consequently, the Runtime contains the complete userspace dependency base required by the services running within it.
+
+Layer 1 remains a minimal Host environment and does not acquire Python or application-level dependencies to simplify Runtime packaging. The primary dependency-sharing boundary is between Layer 2 and Layer 3.
+
+The Runtime is built independently from the Host, using the same Buildroot source and `br2-external` tree but its own configuration and output directory. Buildroot remains authoritative for producing the target software.
+
+### 9.2 Runtime composition
+
+The Runtime contains the shared components required by multiple OVOS services:
+
+- Python interpreter and standard library;
+- glibc and the dynamic loader;
+- shared native libraries and common runtime dependencies;
+- the filesystem structure and metadata required by a Portable Service root.
+
+It does not contain a kernel, bootloader, Host hardware stack, PID 1 or individual service applications. Build-time tools remain part of the Buildroot build environment rather than the target Runtime.
+
+The Runtime provides its own operating-system identity metadata, including the architecture and compatibility level used when composing service extensions. Product versioning and Runtime ABI compatibility are separate concerns: a product update does not necessarily imply an incompatible Runtime ABI.
+
+### 9.3 Portable Service composition
+
+Layer 2 is the base image for Layer 3 Portable Services. At activation, systemd composes the Runtime base with the corresponding service extension to provide the service's effective root filesystem.
 
 ```text
-Layer 1 — Host OS
-  bootable, immutable and deliberately minimal
-  Linux / systemd / hardware and platform services
-  no Python in the current host base image
-                 |
-                 | Portable Service base image is a separate root
-                 v
 Layer 2 — OVOS Runtime
-  Python + standard library + shared native dependencies
-  glibc / loader / shared libraries required inside the portable root
-  runtime metadata + package / filesystem / ABI manifests
+  Python / glibc / shared native dependencies
                  |
-                 | systemd Portable Service extension layering
+                 |
                  v
-Layer 3 — OVOS service extension
-  ovos-messagebus / ovos-phal / ovos-audio / listener / core / GUI
-  service code + unit + service-specific assets and dependencies
-  only dependencies not supplied by the compatible Runtime
+Layer 3 — Service extension
+  service application / unit / additional dependencies
+                 |
+                 v
+       Composed Portable Service
 ```
 
-The current Layer 1 host base image does not contain Python, and nothing in its minimal bootable role requires Python. Do not reintroduce Python into Layer 1 to simplify the Runtime build.
+The Runtime base provides the Portable Service operating-system identity and shared userspace. It does not contain an individual service unit. Each Layer 3 extension provides its own service application, service unit, assets and extension-release metadata identifying its compatibility with the Runtime.
 
-The Layer 2 Runtime must be self-sufficient for the dynamic userspace that runs inside the Portable Service root. A library installed in Layer 1 is not thereby available inside a Portable Service: the service's root view is composed from its Portable Service base and extension images, not automatically from the host's `/usr`. Therefore, do not remove a Runtime dependency merely because the same library happens to exist on the host. The primary deduplication boundary is Layer 2 versus Layer 3.
+This composition uses systemd Portable Service extension images. It is distinct from `systemd-sysext`, which extends the Host userspace and does not provide files inside the separate Portable Service root.
 
-### 9.2 Buildroot ownership and separate output roots
-Layer 1 and Layer 2 use the same Buildroot source tree and OVOS `br2-external` tree, but have separate configurations and separate output roots. Buildroot remains authoritative for all target software. mkosi/systemd-repart assembles the bootable host image; it is not a second package builder for the Runtime or service payloads.
+### 9.4 Runtime ABI and manifests
 
-The Runtime build must use its own defconfig, for example `ovos_runtime_defconfig`, added to the existing `br2-external/configs/` directory. This is a planned configuration name until the file is actually added and validated.
+The Runtime defines the userspace ABI against which Layer 3 extensions are built. This includes the target architecture, libc and dynamic loader, Python version and SOABI, shared-library dependencies and relevant native binary requirements.
 
-If the existing Host build uses `<repo>/output/` as its Buildroot output root, the Runtime output must be a parate sibling, for example `<repo>/output-runtime/`:
+Build outputs include machine-readable manifests describing the Runtime packages, filesystem contents and ABI. These provide the basis for determining which dependencies are already supplied by Layer 2 and which must be included in a Layer 3 extension.
 
-```text
-<repo>/
-â”œâ”€â”€ buildroot/                 # existing Buildroot source tree (path may vary)
-â”œâ”€â”€ buildroot-external/        # existing OVOS br2-external tree
-â”œâ”€â”€ output/                    # existing Host Buildroot output root
-â”‚   â”œâ”€â”€ host/
-â”‚   â”œâ”€â”€ staging/
-â”‚   â”œâ”€â”€ target/
-â”‚   â””â”€â”€ images/
-â””â”€â”€ output-runtime/             # new, independent Layer 2 output root
-    â”œâ”€â”€ host/
-    â”œâ”€â”€ staging/
-    â”œâ”€â”€ target/
-    â””â”€â”€ images/
-```
+The manifests also record build and artifact provenance, allowing a service payload to be associated with the Runtime configuration against which it was produced. Compatibility is determined by the declared Runtime ABI and extension metadata, rather than by assuming that matching product version numbers are sufficient.
 
-**`O=` identifies the output root, not its `host/` subdirectory.** Do not use `O=<repo>/output/host`; that directory contains Buildroot host tools/binaries. Do not point the Runtime build at the existing Host output root either, because that would reuse and potentially overwrite the Host configuration and target artifacts.
-
-An illustrative invocation, after the Runtime defconfig has been added, is:
-
-```sh
-make -C "$BUILDROOT_SRC" \
-    O="$REPO_ROOT/output-runtime" \
-    BR2_EXTERNAL="$REPO_ROOT/buildroot-external" \
-    ovos_runtime_defconfig
-```
-
-`BUILDROOT_SRC` and `REPO_ROOT` above are explanatory placeholders and must be resolved to the actual repository paths. The exact command should be added to the repository build scripts only after those paths and the defconfig are verified.
-
-The builds may share the Buildroot source checkout, download cache (`BR2_DL_DIR`) and an existing compiler cache where appropriate. They must not manually copy the Host build's `host/`, `staging/` or `target/` directories into Runtime output. A separate output root has its own package build and staging context; shared downloads or a compiler cache do not imply shared target package results.
-
-### 9.3 Runtime package scope
-
-The initial Runtime configuration should contain only the dependencies required by the Runtime ABI and the first representative service, not the whole Host configuration or all OVOS services at once.
-
-The initial target package scope includes:
-
-- target Python interpreter and standard library;
-- target glibc and dynamic loader, plus the shared libraries required inside the portable root;
-- selected common native dependencies needed by multiple services;
-- the minimum filesystem directories and metadata needed by the Portable Service root;
-- no individual service application unless it is intentionally a shared Runtime component.
-
-The Runtime is not required to contain its own kernel, bootloader, UKI, host hardware stack, or PID 1. Build-time tools belong to Buildroot's build environment, not the target Runtime, unless a distinct on-device use case is explicitly approved.
-
-Do not blindly reuse the Host `post-build.sh`. Create Runtime-specific post-build/export/validation steps unless the existing script has been demonstrated to contain generic operations that are safe for both products. Runtime post-build must not silently inherit host factory files, host users/groups, boot assets, or other assumptions that do not apply to the Portable Service root.
-
-### 9.4 Runtime artifact and Portable Service composition
-
-The selected distributable artifact is a raw disk image using EROFS plus Verity. The first integration prototype should therefore exercise the chosen image form, not make a directory-backed root the production candidate. A Buildroot target directory or unpacked image may still be used as an intermediate build/test input, but acceptance must include the final raw image, its Verity metadata, compatibility metadata and the exact systemd image policy. The Runtime output is not passed through the Host's bootable mkosi assembly pipeline merely to make it distributable. Use the mkosi/systemd-repart path with project-owned repart definitions, validating support in the pinned mkosi checkout (upstream mkosi PR #4484 was merged to main on 2026-10-16).
-
-The intended composition is:
-
-```text
-Runtime base image (Layer 2)
-  + service extension image (Layer 3)
-  = combined Portable Service root at activation
-```
-
-Systemd Portable Service extension images are the intended mechanism for sharing a common runtime between multiple services without copying it into every service image. The Runtime base must contain a valid `/etc/os-release` or `/usr/lib/os-release` file and required runtime filesystem content. It does not need to contain a service unit. Each service extension must provide matching extension-release metadata under `/usr/lib/extension-release.d/`, including an appropriate `ID=` and a matching `SYSEXT_LEVEL=` or `VERSION_ID=` according to the target systemd version's rules.
-
-This Portable Service `--extension` composition is **not** the same as `systemd-sysext`. A host sysext overlays host-visible `/usr`/`/opt`; it does not automatically provide files inside the separate Portable Service root and it has a different lifecycle/isolation boundary. Host sysext remains available for genuine host userspace extensions but is not the primary Layer 2 implementation target.
-
-The image storage location, activation command/API, exact metadata fields and raw-image versus directory export must be confirmed against the project's systemd version (currently in the v262 development track) and demonstrated in an integration test before production freeze.
-
-### 9.5 Runtime manifests and dependency ownership
-
-Generate and validate three machine-readable manifests for each Runtime build:
-
-| Manifest | Required information |
-|---|---|
-| Package manifest | Buildroot revision/configuration, selected target packages and versions, source references/hashes and build options where available |
-| Filesystem manifest | Paths, file types, ownership/mode, symlink targets and cryptographic hashes; preserve enough information to compare two image layers |
-| ABI manifest | AArch64 and Cortex-A72 baseline, glibc and symbol-version policy, exact Python version and SOABI, ELF interpreter, OpenSSL/libffi/SQLite and C++ ABI where used, native-extension/wheel policy, toolchain identity and optimisation profile |
-
-A package list is not a complete file-ownership map. Use package/build metadata where available and generate an inventory of the actual installed filesystem as a separate artifact. The composition/CI checks should reject missing runtime dependencies, unapproved overlapping files, conflicting file content, unexpected ELF interpreters, unsupported glibc symbol requirements and Python ABI mismatches. Intentional overrides must be explicit and reviewable; do not implement deduplication by deleting arbitrary files from `target/` in a post-build script.
-
-### 9.6 Rust placement is a separate decision
-
-Do not move Rust packages into Layer 2 merely because the project may enable Rust support in the Linux kernel. Keep three concerns separate:
-
-1. **Build-time Rust toolchain:** `rustc`, Cargo and related host tools required to compile target programs belong in the build environment and should not be shipped on the device without a specific on-device compilation use case.
-2. **Linux kernel Rust support:** kernel build requirements (including a compatible Rust compiler, `rust-src` and the LLVM/Clang toolchain required by the selected kernel) are build-time concerns. Validate them against the exact kernel/toolchain using the kernel's supported check (`make LLVM=1 rustavailable`). They do not imply that the target Runtime needs a compiler.
-3. **Rust target dependencies:** shared libraries actually required by Rust-built target binaries belong to Layer 2 only if shared by multiple services and part of its ABI; otherwise they belong to the specific Layer 3 extension. Static versus dynamic linkage must be confirmed from the real ELF artifacts.
-
-The current Host configuration/package selection must be audited before changing the existing Rust-related selections. Record whether each selected item installs a host build tool, a target compiler or a target runtime library. No package should be moved between layers until its actual Buildroot role and installed files are known. See AD-14.
-
-### 9.7 Build and validation sequence
-
-1. Capture the known-good Host configuration/output baseline and verify that Python remains absent from the Host target filesystem.
-2. Add `ovos_runtime_defconfig` and a unique Runtime output root without modifying the Host build.
-3. Build a minimal Runtime with Python and only required common dependencies.
-4. Generate package, filesystem and ABI manifests and validate the exported root.
-5. Attach a minimal service extension to the Runtime base using the project's systemd version; first use `ovos-messagebus` because it tests the Python/runtime boundary without broad hardware privilege requirements.
-6. Test start/stop/restart, journald, service identity, networking policy, host-resource access, ABI compatibility and recovery.
-7. Measure Runtime-only update, service-only update and rollback independently.
-8. Record disk size, startup time, RAM, update transfer size, rollback complexity, dependency-conflict/ABI failures, host-resource isolation and reproducibility.
-9. Add PHAL, audio, listener and core only after the common dependency set and update contract are proven.
-
-The architecture is not frozen by a successful `make` alone. It is frozen when the built artifacts, layering behaviour, ABI compatibility, security boundary and independent update/rollback behaviour pass repeatable tests.
-
----
-
-### 9.8 Layer 4 — skills, plugins and other OVOS application extensions
-
-Layer 4 is a proposed OVOS application-distribution layer, not another host OS layer and not a synonym for `systemd-confext`. Earlier supplemental research used “Layer 4” for configuration extensions; that numbering is superseded by the 2026-10-20 working model. Sysext/confext remain parallel host-extension mechanisms, while `/var` is persistent state, not a numbered payload layer.
-
-The `OpenVoiceOS/ovos-docker` `dev` branch was inspected as migration evidence only. Its `docker-bake.hcl` defines a common `ovos-base`, a `ovos-sound-base`, a separate `ovos-skill-base`, service images, and one build target per entry in `SKILLS`. Skill images install one skill package, resolve its registered plugin/skill ID at build time, launch it with `ovos-skill-launcher`, and expose a readiness health check. The common skill image installs OVOS skill-launcher/core dependencies and related libraries; some skill builds add native build dependencies and purge the build toolchain from the final image. This reveals a reusable product model, not an instruction to retain Debian, Docker or runtime `pip` on the appliance.
-
-The published Docker guidance describes two distinct execution modes: (1) install skills into the `ovos-core` environment, which is simpler and may use less memory on low-resource hardware but increases dependency conflicts and removes per-skill process isolation; or (2) run each skill in its own container/process, which provides clearer dependency/lifecycle boundaries but consumes more resources and needs a distinct image for each skill. Preserve this trade-off instead of mechanically requiring one process or one packaging form for every skill.
-
-**Proposed Layer 4 policy:**
-
-- Treat skills/plugins as separately identified, versioned, signed and inventoried application artefacts. A separate artefact does not itself guarantee process isolation.
-- Use trusted, release-bundled/in-process skills only when they are accepted as code trusted with the privileges and resources of `ovos-core`.
-- Use a separate service/process boundary for skills that need independent dependencies, resource limits, crash/restart handling or a narrower set of privileges. A systemd Portable Service is a candidate for these skills, provided the exact `portablectl` extension/unit requirements and its practical memory cost are proven.
-- Do not let ordinary runtime skills install packages using `pip`, `uv`, arbitrary Git URLs or unreviewed wheel downloads into the immutable Runtime or service image. Production `ovos-core` must not mutate its runtime environment. Skill changes should be delivered as verified release artefacts and activated through the controlled update path.
-- Keep large models, datasets, firmware and other non-code payloads as distinct artefact classes with their own storage, compatibility, integrity and lifecycle policy; do not include them automatically in every skill image.
-- Record at minimum: immutable artefact ID and version; skill ID(s); source repository/revision; package version; release channel/constraints-lock revision; target architecture; Runtime ABI; Python/SOABI requirement; OVOS API/launcher compatibility; dependency and native-library inventory; capabilities (network/device/IPC); configuration/secrets requirements; persistent-state schema/migration; content digest/signature; SBOM/provenance; health check and rollback policy.
-
-For independent optional artefacts, investigate systemd-sysupdate **components** when the artefact has its own release/version lifecycle. Use **features** for an optional group that is intended to track the host release in lock-step. Do not create a component per skill until prototype evidence shows that the control-plane/metadata overhead and lifecycle are manageable. The v262 `updatectl` commands control `systemd-sysupdated`; actual transfer sources, target paths, version matching and retention are described by the corresponding sysupdate transfer definitions.
-
-The exact Layer 4 runtime model remains RESEARCH: a bounded pilot must compare a trusted/in-process skill group with at least one separate `ovos-skill-launcher` process packaged as a Portable Service. Acceptance must include memory/RSS, startup, messagebus readiness, per-skill dependency conflicts, fault containment, device/network permissions, signed update and rollback. Do not claim Docker's entire isolation model is reproduced merely because the replacement runs as a systemd service.
+The Runtime ABI and Portable Service composition are architectural contracts. Their complete compatibility enforcement and validation against the pinned systemd implementation remain part of the integration and acceptance work.
 
 ## 10. Portable Services
 
-Portable Services are the intended production packaging model for OVOS daemons.
+Systemd Portable Services are the primary packaging and execution model for OVOS daemons. Each service is delivered as an independently versioned extension image and composed with the shared Layer 2 Runtime when activated.
 
-The migration direction is:
+This gives services independent build, update and lifecycle boundaries while avoiding duplication of the common Python runtime and native dependencies.
 
-```text
-current container/service boundary
-             |
-             v
-Portable Service image
-             |
-             +--> systemd unit
-             +--> service payload
-             +--> explicit sandbox
-             +--> persistent state
-```
+### 10.1 Service image composition
 
-A Portable Service must define its compatibility against the host image, including:
+A Layer 3 service image contains the service application, its systemd unit, service-specific assets and dependencies not already provided by the compatible Layer 2 Runtime.
 
-- architecture;
-- expected base OS identity / compatibility level;
-- service unit;
-- executable/runtime requirements;
-- required filesystem paths;
-- networking requirements;
-- device requirements;
-- writable state locations;
-- update and rollback metadata.
+The service image is an additive `/usr` payload. It does not carry a second Python runtime or duplicate shared libraries that are already part of the Runtime ABI.
 
-Skills, models and firmware are separate concerns and should not be mechanically packed into every daemon image.
+The current build pipeline stages package-owned files from Buildroot's per-package directories. An explicit payload manifest identifies the packages and additional files that belong to the service image. Package ownership is used to determine which files may be included; dependency closure is not copied implicitly.
 
-### 10.1 Portable Service security contract
+The resulting payload is composed with the Runtime through systemd Portable Service extension support. Although the Layer 3 artifact uses the `sysext` image format, its extension scope is the Portable Service root, not the Host `/usr`.
 
-Portable Services are host-integrated services with systemd sandboxing, not fully isolated containers. Every production service must have a per-service policy for identity, privileges, read/write paths, device access network/IPC, syscall restrictions, resources, recovery and credentials. The portable profile is only a baseline: `trusted` is not allowed in production without an explicitly reviewed exception. See [`TODO/SYSTEMD-SERVICE-HARDENING.md`](TODO/SYSTEMD-SERVICE-HARDENING.md).
+### 10.2 Service identity and compatibility
 
-### 10.2 sysext/confext are not process-isolation boundaries
+Each service image has its own image identity and version, independent of the Buildroot portable identifier used during staging.
 
-A `systemd-sysext` overlays `/usr`/`/opt` in the host namespace; a `systemd-confext` changes the effective `/etc` configuration. Neither provides service-level sandboxing. Treat their content as trusted host code/configuration and keep the extension stores root-owned and unwritable by application services. Production extension artifacts must have verified provenance, compatibility metadata and an explicit image-integrity policy. Do not assume systemd's permissive default image policy requires signed Verity images; validate the osen production policy against the exact pinned systemd version. Reject unapproved file collisions and non-additive sysext changes.
+Its extension-release metadata identifies the OVOS Runtime family, target architecture, compatibility level and Portable Service scope. The Runtime and service extension must agree on the compatibility metadata required by the pinned systemd implementation.
 
-The service unit and image trust checks are separate acceptance gates: valid `extension-release` metadata establishes compatibility, not authenticity or a complete ABI proof. `systemd-analyze security` is a diagnostic aid, not the sole security metric.
+Compatibility metadata establishes whether an image is suitable for composition. It does not establish artifact authenticity, prove the complete Runtime ABI or replace image-integrity verification.
 
----
+### 10.3 Service lifecycle and state
+
+Each Portable Service is managed through systemd and has an explicit service unit defining its startup, shutdown, restart and resource behaviour.
+
+Service code and immutable assets remain part of the extension image. Mutable state is kept outside the image in explicitly assigned persistent or volatile locations. This separates service updates from application data and allows an updated image to replace the previous version without treating service state as part of the software payload.
+
+The service unit defines the service identity, required capabilities, filesystem access, device access, IPC and network permissions. Access to Host resources is granted deliberately rather than inherited as unrestricted access to the Host environment.
+
+### 10.4 Security boundary
+
+Portable Services are systemd-managed processes with a distinct root filesystem and service-level sandboxing. They are not fully isolated containers: the effective security boundary is determined by the service unit, namespaces, filesystem view, granted devices, capabilities, IPC access and other Host resources made available to the process.
+
+Every production service therefore has an explicit, reviewed hardening policy. Ordinary services use an unprivileged identity and a restrictive baseline. Hardware-facing services receive only the device and scheduling permissions required for their assigned role.
+
+The `trusted` Portable Service profile is not a production default. Exceptions to the normal sandboxing policy are specific to a service and justified by a demonstrated functional requirement.
+
+Detailed unit directives, compatibility constraints and acceptance tests are maintained in [`TODO/SYSTEMD-SERVICE-HARDENING.md`](TODO/SYSTEMD-SERVICE-HARDENING.md).
+
+### 10.5 Service and application boundaries
+
+OVOS daemons, skills, plugins, models and firmware have different lifecycle and trust requirements. They are not mechanically bundled into every service image.
+
+Portable Services provide the execution boundary for independently managed daemons. Layer 4 skills and plugins remain application-level artefacts with their own distribution and dependency model; they do not become separate Portable Services merely by being packaged independently.
+
+The initial service implementation establishes the messagebus as the first Layer 3 example. The remaining OVOS services follow the same packaging model, with service-specific dependencies and resource permissions.
 
 ## 11. Hardware abstraction
 
-The hardware architecture has four deliberately separate concepts:
+The hardware architecture separates physical devices from the capabilities exposed to OVOS. Linux device nodes and enumeration order are implementation details; OVOS services consume stable logical hardware roles.
+
+**Implementation status:** The hardware abstraction described in this chapter is a target architecture. It has not yet been implemented. Hardware profiles, schema and profile versioning, device detection, logical role resolution, readiness reporting and the compatibility matrix remain design-level elements.
+
+The abstraction follows this model:
 
 ```text
-physical device
+Physical hardware
        |
        v
-Linux device
+Linux device and driver
        |
        v
-hardware profile
+Hardware detection
        |
        v
-platform role
+Platform profile
        |
        v
-OVOS capability
+Logical hardware roles
+       |
+       v
+OVOS capabilities and services
 ```
 
-### Never use as stable identifiers
+### 11.1 Hardware profiles
 
-```text
-/dev/snd/card0
-/dev/video0
-hw:0,0
-/dev/i2c-1
-```
+A hardware profile describes the capabilities of a device platform and binds detected hardware to stable logical roles. Profiles use a versioned, machine-readable schema and support platform-specific definitions without requiring application services to understand board-specific hardware details.
 
-These are implementation details and can change across reboots, kernels, USB enumeration, board revisions and hotplug events.
+Profile identification prefers an explicit deployment or profile identifier, followed by board and model information, device-tree compatible strings, DMI/SMBIOS where applicable, and PCI or USB identifiers. A documented generic fallback handles hardware without a dedicated profile.
 
-### Use stable logical IDs
+Hardware profiles are not identified through device enumeration order. Paths such as `/dev/snd/card0`, `/dev/video0` or ALSA identifiers such as `hw:0,0` are not stable platform identifiers.
 
-```text
-ovos.audio.input.primary
-ovos.audio.input.wakeword
-ovos.audio.output.primary
-ovos.audio.output.notification
-ovos.bluetooth.audio
-ovos.camera.primary
-ovos.display.primary
-```
+### 11.2 Logical hardware roles
 
-### Platform profile responsibilities
+Profiles expose stable logical identifiers for hardware capabilities, for example:
 
-A profile should describe supported hardware and capability bindings, not become a copy of the entire OS configuration.
+- `ovos.audio.input.primary`
+- `ovos.audio.input.wakeword`
+- `ovos.audio.output.primary`
+- `ovos.bluetooth.audio`
+- `ovos.camera.primary`
+- `ovos.display.primary`
 
-Identification should prefer:
+These roles remain stable across changes in physical device enumeration and hardware hotplug. OVOS services consume the logical role rather than binding directly to a Linux device node or backend-specific object path.
 
-1. explicit profile/deployment identifier;
-2. board/model information;
-3. device-tree compatible strings;
-4. DMI/SMBIOS where applicable;
-5. PCI/USB IDs;
-6. hardware revision/serial;
-7. generic fallback.
+### 11.3 Profile ownership and runtime state
 
-The platform layer should produce the stable capability map consumed by OVOS.
+Hardware profile data has distinct ownership according to its lifecycle:
 
-**Machine-profile validation update (2026-10-18):** the earlier missing-profile test selected the safe `chat-only` behaviour and generated the seven expected user-manager `generator.early` masks. After the system-wide audio integration, a fresh VM boot with `OVOS_MACHINE_PROFILE=audio` activated `ovos-audio.target`, PipeWire and WirePlumber; a separate fresh build with `OVOS_MACHINE_PROFILE=chat-only` left the system audio target/sockets and WirePlumber inactive. The system user units were observed `masked-runtime`. The no-profile case still needs a regression test through the new system-level activation path. Real hardware binding and physical audio capture/playback remain unvalidated.
+- `/usr/lib/ovos/hardware/` contains shipped, immutable platform profiles.
+- `/etc/ovos/hardware/` contains administrator-provided overrides.
+- `/var/lib/ovos/hardware/` contains persistent device-specific hardware state.
+- `/run/ovos/hardware/` contains volatile detection and readiness information.
 
----
+Profile inheritance uses explicit deltas rather than copying complete profile definitions. The schema version is independent of individual profile-data versions, allowing profile data to evolve without silently changing the schema contract.
 
-### 11.1 Hardware-profile contract consolidated from the 2026-09 research
+Hardware readiness is represented explicitly through states such as `ABSENT`, `PRESENT`, `INITIALISING`, `READY`, `DEGRADED` and `FAILED`. This allows services to distinguish unavailable hardware from hardware that is still initialising or operating with reduced capability.
 
-Use a versioned machine-readable profile schema and stable logical identifiers such as `ovos.audio.input.primary`, `ovos.audio.input.wakeword`, `ovos.audio.output.primary`, `ovos.bluetooth.audio`, `ovos.camera.primary` and `ovos.display.primary`. Profiles bind detected physical/ Linux devices to roles and capabilities; application code must not bind directly to enumeration order such as `/dev/snd/card0`, `hw:0,0` or `/dev/video0`.
+Early initrd discovery is limited to hardware required for boot. Broader hardware discovery and profile application belong to the normal Host runtime.
 
-Profile identification should prefer an explicit deployment/profile identifier, then board/model data and device-tree compatible strings, followed by DMI/SMBIOS where applicable and PCI/USB IDs; use a documented generic fallback. Never identify a product solely by device enumeration order. Keep the schema version separate from profile-data versions, and fail safely on an unsupported schema.
+### 11.4 Capability ownership
 
-Recommended ownership locations are `/usr/lib/ovos/hardware/` for immutable shipped profiles, `/etc/ovos/hardware/` for administrator overrides, `/var/lib/ovos/hardware/` for persistent device-specific state, and `/run/ovos/hardware/` for volatile detection/readiness. Support profile inheritance through explicit deltas rather than whole-file copies. Initrd discovery is limited to hardware needed for boot; broad discovery happens in the host runtime.
+The hardware abstraction exposes capabilities without replacing the services that own the underlying hardware domains.
 
-Represent hardware readiness explicitly (`ABSENT`, `PRESENT`, `INITIALISING`, `READY`, `DEGRADED`, `FAILED`) rather than as one boolean. Stable logical roles should survive hotplug and changes in physical enumeration. WirePlumber, NetworkManager and BlueZ remain the implementation owners for their domains; OVOS exposes capabilities, not their backend-specific object paths. Maintain a machine-readable hardware compatibility matrix and mark a platform supported only after ts listed kernel, audio, network, Bluetooth and profile tests pass.
+NetworkManager owns physical network interfaces, WirePlumber manages audio-device policy through PipeWire, and BlueZ owns Bluetooth functionality. OVOS consumes the resulting capabilities through their supported interfaces rather than maintaining competing device-management logic.
+
+Hardware-facing Portable Services receive access to the specific devices and capabilities required by their assigned roles. The platform profile provides the mapping needed to keep that access consistent across supported hardware variants.
+
+A machine-readable hardware compatibility matrix records the supported platform, kernel, audio, network, Bluetooth and profile combinations. Platform support is established through testing of those combinations rather than inferred from successful boot alone.
 
 ## 12. Audio architecture
 
-Target voice hardware is mediated as:
+The audio architecture provides a system-wide audio service for OVOS. Hardware-specific devices are discovered and mapped to logical audio roles, while PipeWire and WirePlumber manage the audio graph independently of individual OVOS services.
+
+The intended audio path is:
 
 ```text
-kernel driver / ALSA
+Physical audio hardware
         |
-      udev
+        v
+Linux kernel driver / ALSA
         |
-     PipeWire
+        v
+udev device discovery
         |
-   WirePlumber
+        v
+PipeWire
         |
- logical audio roles
+        v
+WirePlumber
         |
-       OVOS
+        v
+Logical audio roles
+        |
+        v
+OVOS services
 ```
 
-The known voice hardware work includes an XMOS XVF3510 microphone processor and a TAS5805M amplifier, with I2S/TDM constraints around 48 kHz / 32-bit / 2-slot operation.
+### 12.1 Audio ownership
 
-The application should never depend directly on ALSA card numbering.
+ALSA provides the kernel-facing device interface. PipeWire owns the userspace audio graph, and WirePlumber manages device discovery, routing and policy within that graph.
 
-**Implementation status — 2026-10-18:** one system-wide PipeWire/WirePlumber stack is now profile-controlled in the Buildroot overlay. QEMU smoke tests validate service activation for the `audio` profile, inactivity for a separate `chat-only` build, runtime masking of the user-session audio units, a native PipeWire client connection, and the observed PipeWire data-loop scheduling priority. This does not prove actual audio I/O: the QEMU guest has no emulated ALSA sound card. The Pulse protocol handshake, exact socket permissions, effective WirePlumber profile, missing-profile regression and physical RPi4 audio tests remain open. These are tracked as audio acceptance work in `ROADMAP.md`; the architecture and currently reported QEMU evidence are summarized in this document.
+OVOS services consume audio through PipeWire interfaces rather than managing ALSA devices directly. This separates application logic from hardware enumeration, device numbering and backend-specific details.
 
----
+The PulseAudio-compatible PipeWire protocol provides compatibility for applications using the PulseAudio client interface. The native PipeWire interface remains available for clients that use it directly.
+
+### 12.2 System-wide audio service
+
+The audio stack runs as a system-wide service rather than as an individual user session. A dedicated unprivileged `pipewire` identity owns the PipeWire daemon. Access to the audio runtime directory and its native and PulseAudio-compatible sockets is controlled through Unix permissions and the `audio` group.
+
+The system-wide model provides a consistent audio endpoint for OVOS services running under different service identities, including Portable Services. Their access is granted explicitly through the shared runtime and socket permissions.
+
+Per-user PipeWire, PipeWire-Pulse and WirePlumber services are masked at runtime to prevent competing audio graphs from being started by user sessions.
+
+### 12.3 Machine-profile activation
+
+Audio availability is selected through the machine profile:
+
+- `audio` activates `ovos-audio.target`, which starts the PipeWire and WirePlumber stack.
+- `chat-only` leaves the system audio stack inactive.
+
+The profile selection is owned by the Host systemd integration. Audio activation is therefore a platform decision rather than an implicit dependency of an individual OVOS service.
+
+This also allows hardware configurations without audio capabilities to retain the same base operating system and Runtime architecture without running unnecessary audio services.
+
+### 12.4 Hardware integration and real-time behaviour
+
+Hardware profiles map physical audio devices to the logical roles defined by the hardware abstraction architecture. OVOS services use those roles instead of ALSA card numbers or device-node enumeration.
+
+The initial voice-hardware work includes the XMOS XVF3510 microphone processor and TAS5805M amplifier. Their I2S/TDM integration has specific operating constraints, including 48 kHz, 32-bit samples and a two-slot configuration.
+
+PipeWire processing threads require carefully scoped real-time scheduling permissions. Ordinary OVOS daemons retain the restrictive scheduling policy; audio components receive only the permissions justified by their actual processing requirements. Device access is similarly restricted to the hardware needed by each service.
+
+Bluetooth audio and additional hardware integrations remain separate capabilities. They are enabled only when their device discovery, permissions, routing and recovery behaviour have been defined and validated.
 
 ## 13. Service boundaries
 
-Production service scope is preferred because systemd can apply device, filesystem, capability and resource policies directly.
+OVOS functionality is divided into independently managed services. Each service has a defined responsibility, runtime identity, communication interface and resource boundary. systemd owns process lifecycle, supervision and the enforcement of service-level isolation.
 
-Core service boundaries are:
-
-```text
-messagebus
-    |
-    +--> core
-    +--> listener
-    +--> audio
-    +--> GUI
-    +--> PHAL
-```
-
-The dependency graph should be explicit but should not become an indiscriminate restart cascade.
-
-A privileged PHAL admin process is a transitional design. The target is a minimal privileged broker with a narrow operation allowlist and Unix-local authentication/authorisation rather than a root process broadly exposed to the OVOS messagebus.
-
----
-
-## 14. Runtime ABI contract
-
-The Runtime ABI is broader than glibc/ELF ABI.
-
-It must record and validate:
-
-| ABI element | Requirement |
-|---|---|
-| CPU | Cortex-A72 baseline |
-| libc | glibc version / compatibility policy |
-| Python | exact version |
-| Python ABI | exact interpreter ABI |
-| wheel/platform policy | supported packaging constraints |
-| OpenSSL | ABI/feature policy |
-| libffi | ABI policy |
-| SQLite | ABI policy |
-| C++ runtime | required version where native components use it |
-| Native extensions | supported / forbidden classes |
-| CPU features | minimum supported feature set |
-
-The initial compatibility set should include representative pure-Python and native-heavy workloads such as `cryptography`, NumPy/ONNX Runtime where used, OVOS utility packages, messagebus and core.
-
-Layer 2 publishes the Runtime ABI manifest alongside its package and filesystem manifests. Each Layer 3 extension declares the Runtime ABI/version it was built and tested against. Portable Service extension-release metadata provides a coarse systemd compatibility check; it does not replace ELF, glibc-symbol, Python SOABI or native-library validation.
-
-A service built outside Buildroot must not be called compatible merely because it starts. ABI compatibility requires a repeatable test.
-
----
-
-## 15. Updates and rollback
-
-The desired model is image-based and transactional:
+The service architecture follows this dependency model:
 
 ```text
-new artifact
-    |
-verify metadata/signature/verity
-    |
-install alongside current version
-    |
-activate atomically
-    |
-health check
-   / \
- fail  pass
-  |      |
-rollback  persist
+                 OVOS messagebus
+                       |
+          +------------+------------+
+          |            |            |
+          v            v            v
+        Core        Listener       Audio
+          |
+          +------------+------------+
+                       |
+              +--------+--------+
+              |                 |
+              v                 v
+             GUI               PHAL
+                                |
+                         Hardware access
 ```
 
-The same update architecture covers the base OS, Runtime, Portable Service images, eligible sysext/confext artefacts, skills/components and boot artefacts. The accepted initial policy updates the UKI and matching immutable `/usr`/Verity payload as one release cohort, with A/B for UKI and `/usr`. **Factory image built by mkosi:** 512 MiB ESP, XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A`. **Created on first boot by `systemd-repart` from immutable `/usr/lib/repart.d`:** `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, `/home` and other configured GPT state partitions. First-boot setup creates `/var` as a Btrfs subvolume inside root. The initial UKI is on XBOOTLDR; the ESP contains only the minimal firmware boot chain. The `OVOS-SEED` partition is created in the factory image, but bootstrap artifact payloads are not bundled into it; the approved acquisition/population path remains open. `CopyFiles=` only populates a newly created filesystem, so invalid-seed recovery/replacement remains explicit. The complete A/B/update/rollback implementation is not production-accepted.
+This is a logical service relationship rather than a mandatory startup sequence. Dependencies are expressed through explicit service relationships and readiness conditions.
 
-For first boot, use `systemd-sysupdate` as the seed installer (decision B2) only after the persistent root and `/var` subvolume are validated and first-boot machine-ID/repart idempotence checks pass. Root encryption remains deferred until unattended unlock/recovery is accepted. Do not put Runtime/service seed artefacts into immutable `/usr/share/factory`. mkosi creates the 512 MiB ESP, XBOOTLDR and the `OVOS-SEED` partition (bootstrap artifacts are not bundled into the factory image) in the factory image; the initial signed UKI is stored on XBOOTLDR, so there is no temporary ESP UKI or XBOOTLDR migration step. First-boot `systemd-repart` creates `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, `/home` and other configured GPT state partitions; first-boot setup establishes `/var` as a Btrfs subvolume within root. A separate signed manifest and digest verifier must fail closed before local sysupdate transfers run. `CopyFiles=` does not refresh an existing partition, so invalid-seed recovery must be designed separately.
+### 13.1 Independent service processes
 
-The target is to install Runtime/Portable Service images under `/var/lib/portables/` and retain versioned sysext/confext candidates in private `/var/lib/ovos/extension-store/` and `/var/lib/ovos/confext-store/`; these paths are not yet protected by production root encryption, which remains blocked pending unattended unlock/recovery; expose only one selected active image per extension under `/var/lib/extensions/` and `/var/lib/confexts/` to avoid merging all retained versions. `OVOS-SEED` is created in the factory image, but bootstrap artifacts are not bundled into it; the approved acquisition/population path remains open and must not use `/usr/share/factory`, Host `/usr`, ESP or XBOOTLDR as a shortcut. Local `systemd-sysupdate` sources do not get remote URL-source GPG manifest verification from `Verify=`, so a separate signed-manifest and digest verifier must fail closed before local transfers run. See [`TODO/IMAGE-UPDATE-CHAIN.md`](TODO/IMAGE-UPDATE-CHAIN.md). Keep seed retention/factory-reset/recovery policy explicit.
+The principal OVOS components run as independently supervised services:
 
+- **Messagebus:** local application communication and event distribution.
+- **Core:** central OVOS application orchestration and skill execution.
+- **Listener:** wake-word detection and audio input processing.
+- **Audio:** audio playback and related audio operations.
+- **PHAL:** platform and hardware abstraction interfaces.
+- **GUI:** graphical user interface and presentation.
+- **Media:** media-related functionality.
+- **Admin PHAL:** administrative operations during the transition to a dedicated privileged broker.
 
-### 15.1 Concrete Host image and update chain — proposal
+Each service has its own systemd unit and dedicated service identity. Its runtime environment, filesystem access, devices, capabilities, network access and resource limits are defined according to its responsibilities.
 
-The initial implementation design is now documented in [`TODO/IMAGE-UPDATE-CHAIN.md`](TODO/IMAGE-UPDATE-CHAIN.md). The initial image contains the populated `usr-A` and matching `usr-verity-A`; first-boot `systemd-repart` creates the empty `usr-B` and `usr-verity-B` slots (plus a B `usr-verity-sig` slot if the selected image policy uses a separate signature partition). The Host transfer cohort updates the `/usr` payload, matching Verity artefact(s), and UKI under one release version. The source artifact names must carry the source partition UUID (`@u`) so sysupdate can assign the correct GPT UUID to the destination slot.
+The messagebus is local-only by default. It provides application IPC, not a general-purpose administrative interface or a remotely accessible privilege escalation mechanism.
 
-Recommended boot storage split, pending validation:
+### 13.2 Process and trust boundaries
 
-- **ESP `/efi`:** Raspberry Pi firmware, EDK2 handoff files, systemd-boot, and optionally a small separately named recovery UKI. No bulk Runtime/service seeds.
-- **XBOOTLDR `/boot`:** versioned UKIs under `/EFI/Linux/`, with systemd-boot boot-counting suffixes. `PathRelativeTo=boot` in the UKI transfer deliberately resolves here.
-- **`OVOS-SEED` → `/run/ovos-seed`:** dedicated read-only Linux data partition for the small mandatory bootstrap set. Local payloads require a separate signed-manifest/digest verification step before invoking local-source sysupdate definitions.
+A separate process provides a meaningful boundary for lifecycle management and systemd-enforced restrictions. It does not automatically isolate code loaded into that process.
 
-Use `/var/lib` on the persistent root for installed Runtime/Portable Service images in the first implementation rather than adding a dedicated `OVOS-CONTENT` DDI before the Host update path is proven. The target LUKS2 root boundary is not enabled until unattended unlock and recovery are accepted. Keep the `usrhash=` embedded in each signed UKI bound to the matching `/usr`/Verity slot. Validate `mount.usr=dissect` + `usrhash=` with both A/B slots present on the pinned systemd build.
+In particular, Python skills and plugins loaded in-process inherit the privileges and accessible resources of their parent service. This applies to `ovos-core` and PHAL implementations that load plugins within their own process.
 
-Host boot success must not be blessed solely because a generic systemd target is reached. A local OVOS boot-health check must gate `systemd-bless-boot.service`; failed checks must remain unblessed and cause a controlled reboot/watchdog cycle so boot counting can fall back to the previous known-good UKI. Service/runtime updates need a separate activation controller and health-based rollback.
+Consequently, service isolation and plugin trust are separate architectural concerns. Untrusted or independently privileged components require a separate process boundary and an explicitly defined communication interface.
 
----
+### 13.3 Privilege separation and PHAL administration
 
-## 16. Trust architecture
+Normal OVOS services operate under dedicated non-root identities. Hardware-facing services receive only the device access and capabilities required for their assigned roles.
+
+Administrative operations are separated from ordinary application messaging. The transitional privileged PHAL administration process is not the final security boundary.
+
+The target architecture uses a minimal privileged broker with a narrow, explicitly defined operation interface. Authentication and authorisation are local to that interface, and the broker performs only the operations required by approved callers. It is not exposed as a broadly privileged endpoint on the OVOS messagebus.
+
+### 13.4 Dependencies and failure handling
+
+Service dependencies describe actual functional requirements rather than simply mirroring the complete OVOS component hierarchy.
+
+A service starts when its required dependencies are available. Optional capabilities may become available later or remain unavailable without preventing unrelated services from operating.
+
+Failure handling is service-specific. A messagebus failure, for example, affects dependent OVOS communication without requiring an indiscriminate restart of every system service. Restart policies, readiness checks, recovery behaviour and escalation are defined for each service according to its role.
+
+This keeps failures contained and allows the appliance to retain unrelated functionality when an individual service becomes unavailable.
+
+### 13.5 Service hardening
+
+systemd applies service-specific restrictions to the process boundary. The ordinary service baseline uses dedicated non-root identities, restricted filesystem access, limited capabilities, explicit writable state and restricted device and network access.
+
+Hardware and real-time services receive narrowly scoped exceptions where their functions require them. Audio and listener scheduling permissions, for example, are evaluated separately from ordinary daemon permissions.
+
+Portable Service images provide the packaging and filesystem boundary, while the effective systemd unit configuration defines the actual process restrictions. Neither image separation nor a Portable Service profile alone is treated as complete isolation.
+
+The detailed hardening model, per-service policy and acceptance criteria are maintained in `TODO/SYSTEMD-SERVICE-HARDENING.md` and `SECURITY.md`.
+
+## 14. Updates and rollback
+
+The update architecture is image-based and transactional. System components are distributed as immutable, versioned artifacts. An update is installed alongside the currently active version, validated and activated as a separate operation. The previous known-good version remains available until the new version has passed its health checks.
+
+### 14.1 Host updates
+
+The Host operating system uses an A/B update model for its immutable `/usr` filesystem and boot artifacts.
+
+A Host release consists of a Unified Kernel Image (UKI), its matching immutable `/usr` image and the corresponding dm-verity data. These artifacts form one release cohort and share a common release identity. The UKI contains the Verity root hash that binds it to the matching `/usr` image.
+
+The factory image provides the initial populated A slot. First-boot partition provisioning creates the corresponding inactive B slots. Subsequent updates write the new release into the inactive slot set, leaving the currently active release intact.
+
+The UKI and its matching `/usr` and Verity artifacts are installed as one update generation. Boot selection and boot counting are handled by systemd-boot. The previous known-good generation remains intact while the new generation is installed and validated.
+
+The ESP contains the firmware and EFI boot chain. XBOOTLDR contains the versioned UKIs and their boot-selection metadata. The immutable `/usr` images and Verity data reside in their dedicated GPT partitions.
+
+### 14.2 Runtime and service updates
+
+The Layer 2 Runtime and Layer 3 Portable Service images have independent version identities and update lifecycles. They are installed as separate components under the persistent `/var` hierarchy.
+
+The Runtime provides the shared execution environment for service extensions. A Runtime update can therefore affect multiple services, while an individual Portable Service update affects its own service image.
+
+Artifact installation and activation are separate operations. `systemd-sysupdate` provides the installation and version-retention mechanism. An OVOS update coordinator manages the selection and activation of compatible Runtime and service versions.
+
+A new combination is activated only after its compatibility requirements have been checked. The previously active combination remains available so that a failed activation can be reversed without rebuilding or replacing the Host operating system.
+
+Host, Runtime and service artifacts retain their own version namespaces. Their independent release cycles are not collapsed into a single common version merely because they are installed on the same device.
+
+### 14.3 Activation and health validation
+
+Successful installation does not establish that an update is operational. Health validation is performed after activation and evaluates the resulting system state.
+
+For Host updates, the booted UKI and its matching `/usr` image are treated as one generation. The OVOS boot-health check validates that the system has reached an operational state before the boot is marked successful through systemd's boot-counting mechanism.
+
+A failed health check leaves the new boot generation unconfirmed. The system then follows a controlled recovery path that allows systemd-boot to select the previous known-good generation.
+
+Runtime and Portable Service updates use their own activation and health-validation lifecycle. A service that fails to start or becomes unhealthy does not invalidate an otherwise healthy Host release. Recovery and rollback operate at the scope of the component that was updated.
+
+### 14.4 Artifact integrity and recovery
+
+Update artifacts are verified before they become active. The integrity chain combines artifact digests, authenticated release metadata, signed boot artifacts and dm-verity protection for immutable filesystem content.
+
+Remote `systemd-sysupdate` sources use signed checksum manifests and digest verification. Local seed sources require an equivalent independent verification step before local transfers are allowed; local files are not implicitly authenticated by the remote-source verification mechanism.
+
+The `OVOS-SEED` partition is reserved for bootstrap artifacts, but its trusted acquisition and population path remains a separate implementation requirement. Bootstrap installation is independent of the immutable Host `/usr`, ESP and XBOOTLDR.
+
+Recovery retains the ability to return to a previously validated Host generation and to restore a previously active Runtime/service combination. Factory reset, seed replacement and recovery-media procedures remain separate lifecycle concerns.
+
+## 15. Trust architecture
+
+The OVOS trust architecture establishes a chain of trust from controlled source inputs to the running system and its independently distributed components. Each stage provides a distinct integrity or authenticity guarantee. No single signature or verification mechanism is treated as proof of trust for the entire system.
+
+The trust chain is:
 
 ```text
-source revisions
-     |
-     v
-reproducible build inputs
-     |
-     v
-Buildroot artifacts + SBOM/provenance
-     |
-     v
-mkosi / image composition
-     |
-     v
-Verity protected image
-     |
-     v
-signed UKI / Secure Boot
-     |
-     v
-device boot
+source revisions and dependency locks
+              |
+              v
+controlled and reproducible build inputs
+              |
+              v
+Buildroot artifacts, SBOM and build provenance
+              |
+              v
+mkosi image composition and release manifests
+              |
+              v
+immutable EROFS payloads and dm-verity metadata
+              |
+              v
+signed UKI and authenticated boot artifacts
+              |
+              v
+UEFI Secure Boot
+              |
+              v
+verified Host operating system
+              |
+              v
+independently verified Runtime and service artifacts
+              |
+              v
+systemd-managed service boundaries
 ```
 
-TPM measurement is a further trust layer, not a substitute for signed boot artifacts. Its exact production role remains to be decided after the base Secure Boot + Verity chain is proven.
+Each transition establishes a specific trust relationship. A trusted bootloader does not automatically authenticate separately stored Runtime images, and a signed service image does not establish that its source or build process was trustworthy.
 
----
+### 15.1 Boot trust and filesystem integrity
 
-## 17. Data-at-rest encryption
+UEFI Secure Boot establishes trust in the executable boot chain. The firmware validates the EFI boot components, and the selected signed Unified Kernel Image (UKI) provides the authenticated kernel, initrd and embedded boot configuration.
 
-The confidentiality goal in the threat model now has an explicit storage policy. Encrypt persistent confidential data; use integrity verification—not encryption—as the primary control for public immutable software.
+The UKI and immutable Host `/usr` form a single release cohort. The UKI contains the expected `usrhash=` value, binding the booted system to the corresponding dm-verity-protected EROFS payload. The selected `/usr` partition and its Verity metadata are drawn from the same release generation.
 
-| Area | Target policy | Status / rationale |
-|---|---|---|
-| ESP, systemd-boot, UKI and required pre-boot files | Remain readable; no secrets; authenticate/sign where applicable | Pre-boot code must be readable before encrypted storage is unlocked |
-| Immutable Host `/usr` (EROFS) | No default LUKS layer; protect with signed boot chain and dm-verity | Code authenticity/integrity, not confidentiality, is the objective |
-| Root `/` including `/etc` and `/var` subvolume | One LUKS2 boundary with device-specific unattended unlock | Target policy; implementation blocked until the unattended unlock/recovery gate passes |
-| `/home` | Independent LUKS2 volume with device-specific unattended unlock | Target policy; implementation blocked until the unattended unlock/recovery gate passes |
-| Portable Service / Runtime image storage | Target is storage under `/var/lib` on persistent root, covered by the eventual root LUKS2 boundary | Exact boundary (`OVOS-CONTENT` versus `/var/lib`) remains open; root encryption is blocked pending unattended unlock/recovery |
-| Secret-bearing configuration | Keep source in encrypted persistent storage or external/systemd credential flow | Never distribute device credential in generic image/factory defaults |
-| Swap | Prefer zswap as the compression layer in front of a per-boot encrypted disk-backed fallback | QEMU encrypted-swap activation/reboot/stop/restart prototype passed; zswap is enabled with LZ4, a 20% pool cap and shrinker disabled, but write reduction is not demonstrated |
+Secure Boot and dm-verity provide complementary guarantees:
 
-The accepted policy is not yet a selected production unlock implementation. Candidate paths are (a) investigate Raspberry Pi Secure Boot Provisioner/device-unique OTP secret, noting that its stock boot flow is not proven compatible with the project's EDK2/UEFI/systemd-boot/UKI chain, and (b) a systemd/cryptsetup LUKS2 flow with TPM2 or another suitable hardware-bound secret where supported. Manual CLI passphrase entry is not an acceptable normal boot path for OVOS's unattended first-boot design and is not the next implementation step. See `ENCRYPTION.md`.
+- Secure Boot authenticates the boot artifacts and establishes which UKI is allowed to execute.
+- dm-verity verifies the integrity of the immutable filesystem content while it is read.
+- The signed UKI binds the booted kernel and initrd to the expected immutable Host filesystem.
 
-### Swap compression and fallback
+The Host A/B update mechanism preserves this relationship by installing the UKI, matching `/usr` payload and corresponding Verity artifacts as one release cohort. A mismatched combination is not a valid boot generation.
 
-The target direction is **zswap in front of disk-backed swap**, not zram plus disk swap. Zswap compresses swap pages in RAM and lets the kernel evict cold entries to the backing swap device when pressure requires it. This can reduce swap writes but cannot guarantee zero writes: incompressible pages, a full pool, or memory pressure can still lead to disk I/O. Preserve the existing 1 GiB swap-partition size as a test baseline until workload evidence justifies resizing it; the partition's configured capacity does not itself cause swap-page writes.
+### 15.2 Runtime and extension artifact trust
 
-Use a percentage-based zswap pool cap so the ceiling scales with kernel-managed RAM. The current QEMU runtime reports `zswap.max_pool_percent=20`, `zswap.accept_threshold_percent=90`, `compressor=lz4`, and `shrinker_enabled=N`. Treat these as observed prototype settings, not production selections. Compare 10%, 15% and 20% caps only under bounded workloads; test the pressure-aware shrinker only if the pinned kernel supports it and the reclaim/failure behavior can be measured safely. Do not enable zram alongside this setup by default.
+The Layer 2 Runtime and Layer 3 Portable Service images are independently distributed artifacts. They are not authenticated merely because the Host booted through Secure Boot.
 
-Swap remains a data-at-rest security concern. The backing device must not be used as plaintext swap in production. The QEMU per-boot randomized dm-crypt swap prototype has passed activation, reboot, stop and restart checks, using a source-controlled service rather than assuming a pre-delivered `/etc/crypttab` exists in the `/usr`-only image. Failure-path, factory-reset, physical-target and workload acceptance remain open. Confirm the raw partition cannot be activated directly as plaintext swap.
+Each artifact therefore has its own release identity, digest, metadata and integrity verification. The release metadata binds the artifact to its declared architecture, image type, compatibility information and provenance.
 
-The mkosi PR [#4484](https://github.com/systemd/mkosi/pull/4484), merged 2026-10-16, permits user-provided `systemd-repart` definitions for extension and Portable Service images. Use those definitions only where the chosen design requires per-image encryption/verity policy. This does not add a universal mkosi `Encrypt=` option or provision runtime keys. Pin and test the exact mkosi/systemd-repart versions, image sizing, unlock and activation path before adoption.
+The Runtime and service extension relationship is checked separately from artifact authenticity. Runtime compatibility metadata, Python ABI information, ELF requirements and systemd `extension-release` matching describe whether components can be composed. They do not establish that an artifact is authentic or that its contents have not been modified.
 
----
+The same distinction applies to Layer 4 skill and plugin artifacts. Their distribution and activation follow a controlled artifact lifecycle. A signature or version identifier does not provide process isolation; the execution boundary remains determined by the service architecture described in the preceding chapters.
 
-## 18. Architecture decisions that are already clear
+Host sysext and confext images are trusted Host artifacts rather than isolation boundaries. A sysext can add executable code to the Host filesystem, while a confext can change effective system configuration. Their integrity, compatibility, provenance and activation policy therefore belong to the Host trust domain.
 
-### AD-01 — Buildroot owns target software production
+### 15.3 Build and supply-chain trust
 
-The immutable image build consumes Buildroot artifacts. The downstream image assembler must not become a second package/build system for the same target payload.
+The build pipeline is part of the trusted computing base. Its output is only as trustworthy as the source material, dependencies, toolchain and build environment used to produce it.
 
-### AD-02 — EDK2 is first-class
+Buildroot and mkosi provide the controlled build and image-composition stages. The release process records the source revisions, dependency locks, source hashes, compiler and tool versions, build configuration and resulting artifact identities.
 
-Production UEFI firmware should be built from source by the project. PFTF/RPi4 is a reference/validation source, not the production dependency.
+The release evidence includes:
 
-### AD-03 — `/var` identity is preserved
+- Software Bill of Materials (SBOM) for the distributed artifacts.
+- Build provenance linking artifacts to their source revisions and build environment.
+- Package, filesystem and ABI manifests for the Runtime and service layers.
+- Artifact digests and release metadata for Host, Runtime and individual service images.
+- Compatibility information identifying the Runtime ABI expected by each service extension.
 
-Preserve first-boot machine-ID persistence and root-repart idempotence. `/var` is a root Btrfs subvolume in the selected topology, not a separate machine-ID-derived GPT DDI.
+The build pipeline checks layer composition for unexpected file overlaps, replacements and dependency substitutions. Intentional overlaps require an explicit, reviewable exception. The resulting manifests describe the actual artifacts rather than relying exclusively on declared package dependencies.
 
-### AD-04 — Portable Services are the default daemon packaging direction
+Reproducible build inputs and retained provenance make releases independently inspectable. They do not, by themselves, guarantee bit-for-bit reproducibility or prove that the build infrastructure has not been compromised.
 
-Layer 3 services are implemented as systemd Portable Services. The current implementation target is a separately built Layer 2 Runtime base with per-service Layer 3 extension images. Raw EROFS+Verity images are selected as the distributed Runtime/service artefact format. The first-boot seed installer is `systemd-sysupdate`; boot source location, local signature validation and factory-reset retention remain implementation work. The production update contract remains subject to validation against the project systemd version.
+### 15.4 Signing authority and key separation
 
-### AD-05 — OVOS stays Python
+Signing establishes authenticity only when the signing key and its custody are trusted. The OVOS release architecture therefore distinguishes the cryptographic roles used throughout the system.
 
-Layer 1 does not contain Python in the current host base image. CPython and shared native dependencies belong in the Layer 2 Runtime; service-specific application payloads belong in Layer 3. Rust adoption is for suitable low-level OS components where it provides a measurable security, reliability or performance advantage, not a replacement for the OVOS Python application architecture.
+The relevant roles include Secure Boot trust anchors, UKI signing, dm-verity root-hash signing, release-manifest signing and any future TPM policy signing. Per-device storage-unlock credentials and recovery keys belong to a separate device-provisioning trust domain.
 
-### AD-06 — Production is not a development environment
+These roles have different security consequences and are not interchangeable. In particular, device-specific secrets and recovery credentials do not belong in generic factory images, source control, public release manifests or ordinary build logs.
 
-Compilers, headers, Cargo tooling, Git, debuggers, tracing tools and broad administration utilities do not belong in a production target image unless a concrete on-device runtime dependency proves otherwise. Build-time toolchains needed to compile the Host kernel or Runtime/service packages remain in the build environment.
+The production release process requires controlled signing authority, auditable access, key backup and recovery, rotation and revocation procedures. Build execution and release signing are separate trust responsibilities; an ordinary build environment must not automatically acquire unrestricted release-signing authority.
 
-### AD-15 — Network ownership is split by interface domain
+### 15.5 Rollback, version trust and recovery
 
-`NetworkManager` owns physical interfaces/Wi-Fi; `systemd-networkd` owns OVOS-created internal virtual links only. A link must never be managed by both. Internal network addressing is allocated from a controlled RFC1918 slice in `172.16.0.0/12`; physical deployment networks may use `192.168.0.0/16`, but collisions must be detected/configurable. Architectural decision accepted; implementation, route/DNS rules and subnet allocation remain to be tested.
+Artifact authenticity and update eligibility are separate decisions. A correctly signed older release can still contain a known vulnerability.
 
-### AD-16 — Persistent confidential data is encrypted at rest
+A/B boot fallback preserves availability by retaining a previously validated generation. It does not constitute an anti-rollback policy. The release architecture therefore distinguishes recovery to a known-good generation from the policy that determines which signed versions remain eligible for installation and activation.
 
-The persistent root (including `/etc` and the `/var` Btrfs subvolume) and separate `/home` are target LUKS2-encrypted data boundaries; wherever Portable Service/Runtime images are stored below `/var/lib`, that data would be covered by the root boundary once implemented. The immutable Host `/usr` remains unencrypted EROFS protected by dm-verity and the authenticated boot chain. Generic release images must not contain shared production data keys. The policy is accepted; production root/home encryption is blocked until fully unattended device-specific unlock, provisioning and recovery are designed and tested.
+Release metadata and the update coordinator provide the basis for checking artifact identity, compatibility and version policy before activation. The final security policy must define how vulnerable versions are retired, how recovery exceptions are authorized and how those rules interact with offline recovery.
 
-### AD-19 â Portable Service and extension hardening is an explicit release contract
+The trust chain must remain usable during recovery. A recovery path is not trusted merely because it can restore an image; the artifacts and signing authorities used by that path require the same integrity and authenticity guarantees as normal releases.
 
-Production Portable Services must use reviewed systemd sandbox profiles plus per-service policy and acceptance tests; the `trusted` profile is prohibited absent an approved exception. The ordinary-service baseline includes `UMask=0077` and `RestrictRealtime=yes`; RT/audio exceptions are per service and must be validated against actual workloads. MDWE, syscall filtering and network/BPF controls are staged against the pinned systemd/kernel and real OVOS workloads. `sysext` and `confext` are treated as trusted host-software/configuration artifacts because they do not create process isolation. Production DDI activation must reject unprotected images and verify provenance, compatibility, content overlap and rollback behavior. `systemd-analyze security` is diagnostic rather than a sole score-based gate. Implementation and exact image-policy configuration remain open until tested against the project's pinned systemd version.
+### 15.6 Measured boot and attestation
 
-### AD-20 — Prefer zswap with an encrypted disk-swap fallback
+TPM2 measured boot and remote attestation provide an additional way to record and evaluate the state of the boot process. They extend the trust model but do not replace Secure Boot, signed boot artifacts or dm-verity.
 
-Use kernel zswap as the compressed in-RAM tier in front of disk-backed swap. Do not run zram alongside the fallback as the default design. The current QEMU kernel reports a 20% zswap pool ceiling, 90% acceptance threshold, LZ4 compressor and disabled shrinker; these are observations, not production selections. Compare alternative pool caps and test the pressure-aware shrinker only after a safe test workload has been defined. Keep the current 1 GiB backing partition as a baseline until swap-in/out and storage-write measurements justify resizing. The QEMU per-boot randomized dm-crypt swap prototype passed activation, reboot, stop/teardown and restart checks; failure-path, factory-reset and physical-target acceptance remain open. The bounded zswap test observed stored pages but did not prove reduced block-device writes; write-performance acceptance remains open.
+Their production role is deferred until the basic Secure Boot and Verity chain has been implemented and validated on the target hardware. PCR selection, event-log interpretation, attestation policy and any integration with device provisioning are separate design and validation tasks.
 
----
+Measured boot and attestation are also independent of the mechanism used to unlock encrypted persistent storage. A TPM-based unlock policy, where supported, belongs to the storage-encryption architecture and must not be inferred from the presence of measured boot.
 
-## 19. Open architecture decisions
+### 15.7 Implementation status
 
-These are the remaining explicit choices that should not be silently buried in implementation details.
+The trust architecture is defined at the design level, but the complete production trust chain has not yet been demonstrated on the target device.
 
-| ID | Decision | Current direction | Final selection |
-|---|---|---|---|
-| AD-07 | Layer 2 Runtime construction and composition | Standalone Buildroot Runtime base for Layer 3 Portable Service extensions; distributed raw EROFS+Verity images | Format/direction selected 2026-10-20; metadata, image policy, ABI and update/rollback require tests |
-| AD-08 | Shell | Keep Bash initially; audit and benchmark Dash | Open |
-| AD-09 | D-Bus implementation | Must be explicit and benchmarked; current source set does not state one final implementation | Open |
-| AD-10 | Privileged PHAL boundary | Minimal privileged broker replacing broad root admin | Open implementation design |
-| AD-11 | TPM2 production role | After signed boot + Verity proof | Deferred |
-| AD-12 | Anti-rollback policy | Required for release architecture | Open |
-| AD-13 | Plugin process isolation | In-process plugins are trusted today | Future architecture track |
-| AD-14 | Rust toolchain / target package placement | Separate build-time compiler, kernel Rust requirements and target runtime libraries; audit actual Buildroot selections before moving packages | Open until current config and installed files are audited |
-| AD-15 | Network ownership | NetworkManager for physical interfaces/Wi-Fi; systemd-networkd for OVOS-owned internal virtual links only | Decision accepted; implementation, routing/DNS and non-overlapping CIDRs need tests |
-| AD-16 | Data-at-rest encryption | One LUKS2 root boundary (including `/etc` and `/var` subvolume) plus independent LUKS2 `/home`; immutable `/usr` uses Verity, not LUKS | Target policy accepted; production implementation blocked until unattended device-specific unlock, provisioning and recovery pass the design gate |
-| AD-17 | Portable Service content storage | Compare dedicated `OVOS-CONTENT` DDI with storing images under `/var/lib` on root | Open; choose based on lifecycle, recovery, update/rollback and DDI testing |
-| AD-18 | Device-bound unlock mechanism | Compare Raspberry Pi Secure Boot Provisioner/OTP path with systemd-cryptenroll/TPM2 or physical recovery-based options | Open; Compute Module 4/4S are documented as supported, but support for ordinary Pi 4 Model B and compatibility of the boot/image flow with OVOS remain unproven |
-| AD-20 | Swap compression and fallback | zswap before per-boot encrypted disk-backed swap; no default zram tier | QEMU encrypted-swap activation/reboot/stop/restart prototype passed; zswap write reduction, production cap, shrinker policy and failure/target tests remain open |
-| AD-21 | Compression strategy | Proposed artifact-specific selection. Current systemd-repart documents EROFS Compression=/CompressionLevel= for LZ4, LZ4HC, LZMA, DEFLATE, libdeflate and Zstandard; per-file hints and other advanced mkfs.erofs options are not exposed by the documented repart interface. Initrd and archive policy remain separate. Btrfs root `/` (including the `/var` subvolume) and separate `/home` need runtime compression benchmarks; measure `/var` workloads separately but do not treat it as an independent partition; distinguish mkfs-time compression from mount-time compression. | Proposed only; pin actual tool/kernel versions and measure on physical RPi4 before selection |
+The remaining implementation and acceptance work includes the end-to-end Secure Boot and signed UKI path, the matching Host `/usr` and Verity verification, authenticated Runtime and Portable Service artifacts, release-signing key lifecycle, SBOM and provenance generation, and enforcement of anti-rollback policy.
 
----
-
-### AD-22 — Runtime/service artifact format and first-boot seed installation
-
-**Decision (2026-10-20):** use raw disk-image artefacts based on EROFS plus Verity (A2) for the Layer 2 Runtime and Layer 3 Portable Service/host-extension artefacts where the relevant systemd image format supports them. Use `systemd-sysupdate` for first-boot seed installation (B2), not a bespoke copy manager. Seed artefacts must not be embedded under immutable `/usr/share/factory`.
-
-**Implementation proposal:** ESP for firmware/EDK2/systemd-boot; XBOOTLDR for A/B UKIs; a separate read-only `OVOS-SEED` partition for the minimum public seed set; `/var/lib/portables/` for versioned Runtime/service images; private `/var/lib/ovos/*-store/` paths for retained sysext/confext candidates and only one selected active image per extension in the normal extension discovery paths. These persistent paths are intended to be protected by the target root LUKS2 boundary, but production encryption remains blocked until unattended unlock/recovery is proven. The `OVOS-SEED` partition is part of the factory layout; the exact public seed payload sourcing/population contract must be explicit and must not be confused with `/usr/share/factory`. See `TODO/IMAGE-UPDATE-CHAIN.md` for candidate repart and sysupdate transfer files.
-
-**Still open / unaccepted:** final partition sizing and merge behaviour; exact local-manifest signature verifier; `mount.usr=dissect` + `usrhash=` with two `usr` slots; pinned systemd-262 portable DDI/image policy; factory-reset/recovery/seed retention; boot-health gate and fault-injected rollback.
-
-### AD-23 — Initial Host A/B release cohort
-
-**Decision (2026-10-20):** initially update the UKI and matching immutable `/usr` + Verity payload together as one versioned release cohort, retaining A/B instances for UKI and `/usr`. Do not independently promote one half of the boot/integrity pair.
-
-**Implementation proposal:** two `usr` slots plus matching `usr-verity`/optional `usr-verity-sig` slots, with two versioned UKIs stored on XBOOTLDR and using systemd-boot boot counting. The UKI embeds `usrhash=` for its matching `/usr`.
-
-**Still open / unaccepted:** exact slot sizes/labels/UUID propagation; systemd-262 `mount.usr=dissect` behaviour with both `usr` partitions present; boot-success health gating; watchdog/failure reboot; anti-rollback and recovery tests on the actual EDK2 → systemd-boot → UKI path.
-
-### AD-24 — OVOS Layer 4 naming and skill execution model
-
-**Decision direction (2026-10-20):** Layer 4 names the skill/plugin/application-artefact distribution class; it is not a guaranteed process boundary. Treat in-process skills as trusted code. Preserve both low-memory in-process execution for trusted skills and a separately sandboxed process/Portable Service model for selected skills, contingent on a measured prototype. The older supplemental model that called confext “Layer 4” is superseded; confext is a parallel host-configuration mechanism.
-
-**Open:** skill artifact schema; component vs feature grouping; process/IPC model; ABI and dependency manifests; runtime package installation policy; capability policy; health/restart and migration of per-skill state.
-
-### AD-25 — Profile-driven audio and optional host add-ons
-
-**Decision (2026-10-20):** the existing machine-profile-driven systemd generator remains authoritative for audio profile selection (D1). Machine-specific drivers, binaries and host-level configuration may be shipped as optional host add-ons: sysext for approved host `/usr`/`/opt` content and confext for approved host `/etc` content. These artefacts remain privileged host software/configuration, not Portable Service process isolation.
-
-### AD-26 — ESP/XBOOTLDR, OVOS-SEED and Host A/B update design
-
-**Decision (2026-10-21, confirmed):** retain the existing 512 MiB ESP for Raspberry Pi firmware/EDK2 and the minimal firmware boot chain. mkosi creates ESP, XBOOTLDR, `OVOS-SEED`, populated `usr-A` and matching `usr-verity-A` in the factory image. The initial signed UKI is on XBOOTLDR, which is the `$BOOT` location for versioned/boot-counted A/B UKIs. First-boot `systemd-repart`, using the complete definitions in immutable `/usr/lib/repart.d`, creates `usr-B`, `usr-verity-B`, the persistent root Btrfs partition, `/home` and other configured GPT state partitions; first-boot setup establishes `/var` as a Btrfs subvolume within root. The `OVOS-SEED` partition is created in the factory image, but bootstrap artifact payloads are not bundled into it; the approved acquisition/population path remains open. `CopyFiles=` does not refresh an existing partition, so invalid-seed recovery/replacement must be explicitly designed. Do not pre-create B slots, the root Btrfs partition or `/home` in build-time `mkosi.repart/`; `/var` is a subvolume, not a partition. The actual EDK2/systemd-boot chain, GPT type/labels, sysupdate cohort, Verity hash binding and rollback must be tested on the pinned versions.
-
-**Required before implementation freeze:** inspect the generated GPT and mounts; prove mkosi source staging is isolated; validate first-boot creation of B slots and state partitions; verify seed manifest/digests; test Host A/B transfer, boot counting and rollback on the pinned systemd/mkosi build.
-
-## 20. Architecture freeze criteria
-
-The architecture is ready for production implementation only when all of the following are demonstrated:
-
-- [ ] RPi4 firmware -> EDK2 -> systemd-boot -> UKI -> Linux -> systemd boots the project image.
-- [ ] Buildroot -> mkosi artifact contract is machine-checkable.
-- [ ] `/usr` is immutable and verified as intended.
-- [ ] Root Btrfs, `/var` subvolume and separate `/home` partition semantics are explicit and tested.
-- [ ] First boot and subsequent boots preserve intended machine identity semantics.
-- [ ] Cloning, reinstall, A/B switch and factory reset semantics are documented and tested.
-- [ ] Layer 2 has a dedicated Buildroot defconfig and independent output root; the Host output is untouched.
-- [ ] Layer 1 remains free of Python and does not inherit OVOS application-runtime dependencies.
-- [ ] Runtime package, filesystem and ABI manifests are generated and validated.
-- [ ] Runtime ABI is documented and tested.
-- [ ] Runtime-base + Layer 3 extension composition is validated against the project's systemd version; remaining image-format/update choices are evidence-based.
-- [ ] At least one OVOS daemon operates as a Portable Service extension over the Runtime base.
-- [ ] Service configuration can be updated independently where intended.
-- [ ] Service state is persistent and separated from immutable code.
-- [ ] Independent service update and rollback are proven.
-- [ ] Secure Boot + Verity trust chain is validated on hardware.
-- [ ] Release signing and key lifecycle are documented.
-- [ ] Root (including `/etc` and `/var` subvolume) and `/home` are encrypted only after the unattended unlock gate passes; unlock/recovery are tested on device.
-- [ ] Portable Service storage is selected and encrypted; no shared production key is present in release images.
-- [ ] Factory reset, key rotation, recovery, UKI update and rollback preserve data/access policy.
-- [ ] NetworkManager/systemd-networkd ownership does not overlap; internal subnet conflicts are tested.
-- [ ] Security and performance regression gates run automatically in CI.
-
----
-
-# 21. External verification
-
-- Buildroot manual — out-of-tree builds and `O=<directory>`: https://buildroot.org/downloads/manual/manual.html
-- Buildroot `br2-external` customization: https://github.com/buildroot/buildroot/blob/master/docs/manual/customize-outside-br.adoc
-- systemd Portable Services and extension images: https://github.com/systemd/systemd/blob/main/docs/PORTABLE_SERVICES.md
-- systemd `os-release` and extension compatibility metadata: https://github.com/systemd/systemd/blob/main/man/os-release.xml
-- Linux kernel Rust support and `rustavailable`: https://www.kernel.org/doc/html/latest/rust/quick-start.html
-- CPython configure options for PGO/LTO: https://github.com/python/cpython/blob/main/Doc/using/configure.rst
-- systemd machine-id / `/var` issue #36789: https://github.com/systemd/systemd/issues/36789
-- mkosi custom repart definitions for Portable Service/extension images, PR #4484: https://github.com/systemd/mkosi/pull/4484
-- mkosi Verity and encrypted partition example: https://github.com/systemd/mkosi/blob/main/docs/root-verity.md
-- systemd-cryptenroll reference: https://www.freedesktop.org/software/systemd/man/latest/systemd-cryptenroll.html
-- Raspberry Pi Secure Boot Provisioner (device families and provisioning flow): https://github.com/raspberrypi/rpi-sb-provisioner
-- Raspberry Pi 4 provisioning guidance: https://github.com/raspberrypi/rpi-sb-provisioner/blob/main/docs/device-guidance/pi4.md
-- Raspberry Pi security architecture: https://www.raspberrypi.com/documentation/security/security-architecture.html
-- Raspberry Pi Secure Boot Provisioner: https://www.raspberrypi.com/documentation/security/secure-boot-provisioner.html
-- systemd Portable Services and profiles: https://github.com/systemd/systemd/blob/main/docs/PORTABLE_SERVICES.md
-- systemd service sandbox settings: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
-- systemd sysext/confext image policy: https://www.freedesktop.org/software/systemd/man/latest/systemd-sysext.html and https://www.freedesktop.org/software/systemd/man/latest/systemd.image-policy.html
-- systemd hardening implementation and acceptance criteria: [TODO/SYSTEMD-SERVICE-HARDENING.md](TODO/SYSTEMD-SERVICE-HARDENING.md)
-- systemd first-boot machine-id lifecycle documentation/issues
-
-
-
-## AstrOS comparative review — retained architecture decisions
-
-The AstrOS comparison is tracked in [TODO/ASTROS-COMPARATIVE-RESEARCH.md](TODO/ASTROS-COMPARATIVE-RESEARCH.md). It does not change accepted OVOS architecture: Buildroot remains target package/toolchain authority; mkosi assembles images; Host `/usr` remains EROFS + dm-verity; Host UKI and matching `/usr`/Verity remain one A/B cohort; Layer 2 Runtime and Layer 3 Portable Services remain separate from Host sysext/confext; root and `/home` remain separate LUKS2 boundaries, with `/var` as a root Btrfs subvolume. New validation work covers signed Verity/image policy, TPM2 initrd-only PCR policy on later x86-64, sysupdate transfer semantics and factory-reset/recovery lifecycle. These are research gates, not accepted implementation changes.
+Until these elements have been validated together, the architecture describes the intended trust model rather than an established production security guarantee.
