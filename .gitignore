@@ -1,17 +1,17 @@
 # Generated Buildroot data
 /buildroot.ccache/
 /buildroot.downloads/
-/buildroot.logs/
 /buildroot.output/
 
 # Generated mkosi artifacts
 /mkosi.output/
+/mkosi.host.extra/
 
 # Private signing material
 /mkosi.key
 
 # Local SSH authorized keys
-/buildroot.external/rootfs-overlay/boot/ovos/authorized_keys
+/buildroot.external/overlays/host/rootfs-overlay/boot/ovos/authorized_keys
 
 # Python cache
 __pycache__/

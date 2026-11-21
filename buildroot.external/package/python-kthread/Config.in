@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_KTHREAD
+        bool "python-kthread"
+        depends on BR2_PACKAGE_PYTHON3
+        help
+          Killable threads for Python.
+
+          Provides KThread with terminate, kill and exit methods.
+
+          WARNING:
+          Thread termination through asynchronous exception
+          injection can cause application instability.

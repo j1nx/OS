@@ -1,0 +1,17 @@
+config BR2_PACKAGE_PYTHON_OVOS_CONFIG
+    bool "python-ovos-config"
+    depends on BR2_PACKAGE_PYTHON3
+    select BR2_PACKAGE_PYTHON_PYYAML
+    select BR2_PACKAGE_PYTHON_COMBO_LOCK
+    select BR2_PACKAGE_PYTHON_DATEUTIL
+    select BR2_PACKAGE_PYTHON_OVOS_UTILS
+    select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+    select BR2_PACKAGE_PYTHON_RICH_CLICK
+    select BR2_PACKAGE_PYTHON_LANGCODES
+    help
+      Configuration management module for OpenVoiceOS.
+
+      Provides configuration loading, merging and management
+      for OVOS components.
+
+      https://github.com/OpenVoiceOS/ovos-config

@@ -1,0 +1,512 @@
+diff -urN combo-lock-0.3.1.orig/combo_lock/combo_lock.py combo-lock-0.3.1.work/combo_lock/combo_lock.py
+--- combo-lock-0.3.1.orig/combo_lock/combo_lock.py	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/combo_lock/combo_lock.py	2026-11-07 06:45:46.512464003 +0100
+@@ -11,118 +11,151 @@
+ # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+-#
++
++import os
++import stat
+ from base64 import b64encode
+ from pathlib import Path
+ from threading import Lock
+-from combo_lock.util import get_ram_directory, make_dir_with_global_permissions
++
+ from filelock import FileLock, Timeout
+ 
+-LOCK_FILE_ACCESS_RIGHTS = 0o666
++
++LOCK_FILE_ACCESS_RIGHTS = 0o660
++LOCK_DIRECTORY_ENV = "OVOS_COMBO_LOCK_DIR"
++
+ 
+ class ComboLock:
+-    """ A combined process and thread lock.
++    """A combined process and thread lock.
+ 
+     Arguments:
+         path (str): path to the lockfile for the lock
+     """
+-    def __init__(self, path):
+-        # Create lock file if it doesn't exist and set permissions for
+-        # all users to lock/unlock
++
++    def __init__(self, path, *, preserve_lock_file=False):
+         self.path = Path(path)
+-        self._init_plock_file()
+-        self.plock = FileLock(path, mode=LOCK_FILE_ACCESS_RIGHTS)
+-        self.tlock = Lock()
+ 
+-    def _init_plock_file(self):
+-        """
+-        Create the lock file if it doesn't already exist
+-        """
+-        if not self.path.exists():
+-            f = open(self.path, 'w+')
+-            f.close()
+-            self.path.chmod(LOCK_FILE_ACCESS_RIGHTS)
++        # FileLock creates the lock file atomically.
++        # Do not pre-create it with open() and chmod(): that would
++        # bypass FileLock's safe creation and permission handling.
++        self.plock = FileLock(
++            self.path,
++            mode=LOCK_FILE_ACCESS_RIGHTS,
++            fallback_to_soft=False,
++            preserve_lock_file=preserve_lock_file,
++        )
+ 
+-    def acquire(self, blocking=True):
+-        """ Acquire lock, locks thread and process lock.
++        self.tlock = Lock()
+ 
+-        Lock-file is created if missing.
++    def acquire(self, blocking=True):
++        """Acquire thread and process locks.
+ 
+         Arguments:
+-            blocking(bool): Set's blocking mode of acquire operation.
+-                            Default True.
++            blocking (bool): wait for the lock if already held.
+ 
+-        Returns: True if lock succeeded otherwise False
++        Returns:
++            bool: True if the lock was acquired, otherwise False.
+         """
+-        try:
+-            result = self._acquire(blocking)
+-        except FileNotFoundError:
+-            self._init_plock_file()
+-            result = self._acquire(blocking)
+-        return result
+ 
+-    def _acquire(self, blocking):
+         if not blocking:
+-            # Lock thread
+             tlocked = self.tlock.acquire(blocking=False)
++
+             if not tlocked:
+                 return False
+-            # Lock process
++
+             try:
+                 self.plock.acquire(timeout=0.01)
+-                plocked = True
+             except Timeout:
+-                plocked = False
+-            if not plocked:
+-                # Release thread lock if process couldn't be locked
+                 self.tlock.release()
+                 return False
+-        else:  # blocking, just wait and acquire ALL THE LOCKS!!!
++            except BaseException:
++                self.tlock.release()
++                raise
++
++        else:
+             self.tlock.acquire()
+-            self.plock.acquire()
++
++            try:
++                self.plock.acquire()
++            except BaseException:
++                self.tlock.release()
++                raise
++
+         return True
+ 
+     def release(self):
+-        """ Release acquired lock. """
++        """Release the process and thread locks."""
++
+         self.plock.release()
+         self.tlock.release()
+ 
+     def __enter__(self):
+-        """ Context handler, acquires lock in blocking mode. """
+         self.acquire()
+         return self
+ 
+     def __exit__(self, _type, value, traceback):
+-        """ Releases the lock. """
+         self.release()
+ 
+ 
+ def _filename_from_name(name):
+-    """Create a filesystem safe filename from name.
++    """Create a filesystem-safe filename from a lock name."""
+ 
+-    Arguments:
+-        name (string): name to encode
+-
+-    Returns:
+-        (string) encoded version of the name.
+-    """
+     encoded_name = b64encode(name.encode(), altchars=b'-_')
+     return encoded_name.decode() + ".lock"
+ 
+ 
++def _get_named_lock_directory():
++    """Return the explicitly configured shared lock directory.
++
++    The directory must already exist. It is managed by systemd-tmpfiles
++    on the Host OS and must never be created by an application service.
++    """
++
++    configured_directory = os.environ.get(LOCK_DIRECTORY_ENV)
++
++    if not configured_directory:
++        raise RuntimeError(
++            "{} is not configured; NamedLock cannot be initialized".format(
++                LOCK_DIRECTORY_ENV
++            )
++        )
++
++    directory = Path(configured_directory)
++
++    if not directory.is_absolute():
++        raise RuntimeError(
++            "{} must contain an absolute path: {}".format(
++                LOCK_DIRECTORY_ENV,
++                configured_directory,
++            )
++        )
++
++    try:
++        directory_stat = directory.lstat()
++    except OSError as error:
++        raise RuntimeError(
++            "Configured NamedLock directory is unavailable: {}".format(
++                directory
++            )
++        ) from error
++
++    if not stat.S_ISDIR(directory_stat.st_mode):
++        raise RuntimeError(
++            "Configured NamedLock path is not a directory: {}".format(
++                directory
++            )
++        )
++
++    return directory
++
++
+ class NamedLock(ComboLock):
++    """A named lock stored in the explicitly configured shared directory."""
++
+     def __init__(self, name):
++        directory = _get_named_lock_directory()
+         filename = _filename_from_name(name)
+-        try:
+-            path = Path(get_ram_directory("combo_locks"), filename)
+-        except Exception as e:
+-            import logging
+-            from tempfile import gettempdir
+-            logging.getLogger("combo_lock").exception(e)
+-            path = Path(gettempdir(), "combo_locks", filename)
+-            containing_folder = path.parents[0]
+-            if not containing_folder.exists():
+-                make_dir_with_global_permissions(containing_folder)
+ 
+-        super().__init__(path)
++        super().__init__(directory / filename, preserve_lock_file=True)
++
+         self.name = name
+diff -urN combo-lock-0.3.1.orig/combo_lock/__init__.py combo-lock-0.3.1.work/combo_lock/__init__.py
+--- combo-lock-0.3.1.orig/combo_lock/__init__.py	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/combo_lock/__init__.py	2026-11-07 07:03:46.116310001 +0100
+@@ -1,6 +1,6 @@
+ from .combo_lock import ComboLock, NamedLock
+ 
+-VERSION = "0.3.0"
++VERSION = "0.3.1"
+ 
+ __all__ = [
+     NamedLock,
+diff -urN combo-lock-0.3.1.orig/combo_lock/util.py combo-lock-0.3.1.work/combo_lock/util.py
+--- combo-lock-0.3.1.orig/combo_lock/util.py	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/combo_lock/util.py	1970-01-01 01:00:00.000000000 +0100
+@@ -1,29 +0,0 @@
+-from pathlib import Path
+-import platform
+-import tempfile
+-
+-from memory_tempfile import MemoryTempfile
+-
+-
+-def make_dir_with_global_permissions(path):
+-    """ Create directory and allow all to read/write to it. """
+-    path = Path(path)  # Handle string input
+-    try:
+-        path.mkdir(parents=True)
+-    except FileExistsError as err:
+-        if path.is_dir():
+-            return
+-        raise FileExistsError(path) from err
+-    else:
+-        path.chmod(0o777)
+-
+-
+-def get_ram_directory(folder):
+-    """ Fallback to a regular temp directory on unsupported platforms. """
+-    if platform.system() == "Linux":
+-        temp_dir = MemoryTempfile(fallback=True).gettempdir()
+-    else:
+-        temp_dir = tempfile.gettempdir()
+-    path = Path(temp_dir, folder)
+-    make_dir_with_global_permissions(path)
+-    return str(path)
+diff -urN combo-lock-0.3.1.orig/MANIFEST.in combo-lock-0.3.1.work/MANIFEST.in
+--- combo-lock-0.3.1.orig/MANIFEST.in	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/MANIFEST.in	2026-11-07 06:36:39.848366429 +0100
+@@ -1,4 +1,3 @@
+ include LICENSE.md
+ include requirements.txt
+-include requirements-old.txt
+ include test/test.conf
+diff -urN combo-lock-0.3.1.orig/README.md combo-lock-0.3.1.work/README.md
+--- combo-lock-0.3.1.orig/README.md	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/README.md	2026-11-07 06:39:07.705925651 +0100
+@@ -1,12 +1,14 @@
++
++
+ # Combo Lock
+ 
+-The combo-lock is a combination of a process lock and a thread lock. Usable in cases both multiple threads and multiple processes are sharing the same resource such as a file in the file system.
++The combo-lock is a combination of a process lock and a thread lock. It is usable when multiple threads and processes share the same resource, such as a file in the filesystem.
+ 
+-The module utilizes the FileLock from [filelock](https://pypi.org/project/filelock/) and the standard *Lock* from threading.
++The module utilizes `FileLock` from [filelock](https://pypi.org/project/filelock/) and the standard `Lock` from Python's threading module.
+ 
+-The FileLock uses a filesystem lock so the initialization of the class requires a path for the lock file.
++## ComboLock
+ 
+-## Example
++`ComboLock` uses a filesystem lock. Its constructor therefore requires a path for the lock file.
+ 
+ ```python
+ from combo_lock import ComboLock
+@@ -15,11 +17,15 @@
+ 
+ with lock:
+     write_my_shared_resource()
++```
+ 
++## NamedLock
+ 
+-```
++`NamedLock` derives a lock filename from the supplied name and places it in the directory configured through the `OVOS_COMBO_LOCK_DIR` environment variable.
+ 
+-A `NamedLock` will save the lock file to shared memory using [memory-tempfile](https://github.com/mbello/memory-tempfile)
++The environment variable must contain an absolute path to an existing directory. The directory must permit the process to create and access lock files.
++
++The directory is deliberately not created automatically. Its creation and permissions are the responsibility of the operating system or service configuration. If the environment variable is missing or the configured directory is invalid, `NamedLock` raises a `RuntimeError`. There is no automatic fallback to another temporary directory.
+ 
+ ```python
+ from combo_lock import NamedLock
+@@ -30,6 +36,10 @@
+     write_my_shared_resource()
+ ```
+ 
++For OpenVoiceOS deployments, the shared lock directory is configured by the service environment and provisioned by the operating system.
++
+ ### History
+ 
+-The combo-lock was originally created for [Mycroft-core](https://github.com/mycroftai/mycroft-core) but as it's been useful in other projects a separate release seemed appropriate.
++The combo-lock was originally created for [Mycroft-core](https://github.com/mycroftai/mycroft-core). As it proved useful in other projects, a separate release seemed appropriate.
++
++
+diff -urN combo-lock-0.3.1.orig/requirements-old.txt combo-lock-0.3.1.work/requirements-old.txt
+--- combo-lock-0.3.1.orig/requirements-old.txt	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/requirements-old.txt	1970-01-01 01:00:00.000000000 +0100
+@@ -1,2 +0,0 @@
+-filelock~=3.2.1
+-memory-tempfile
+diff -urN combo-lock-0.3.1.orig/requirements.txt combo-lock-0.3.1.work/requirements.txt
+--- combo-lock-0.3.1.orig/requirements.txt	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/requirements.txt	2026-11-07 06:34:35.815145111 +0100
+@@ -1,2 +1 @@
+-filelock~=3.0
+-memory-tempfile
++filelock>=4.2.9,<5
+diff -urN combo-lock-0.3.1.orig/tests/test_named_lock.py combo-lock-0.3.1.work/tests/test_named_lock.py
+--- combo-lock-0.3.1.orig/tests/test_named_lock.py	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/tests/test_named_lock.py	2026-11-07 06:47:24.450250533 +0100
+@@ -1,28 +1,112 @@
++import os
++import stat
++import tempfile
+ from pathlib import Path
+ from unittest import TestCase
++from unittest.mock import patch
+ 
+ from combo_lock import NamedLock
+ 
+ 
+ class TestNamedLock(TestCase):
++    def setUp(self):
++        self.lock_directory = tempfile.TemporaryDirectory()
++        self.addCleanup(self.lock_directory.cleanup)
++
++        self.environment = patch.dict(
++            os.environ,
++            {
++                "OVOS_COMBO_LOCK_DIR": self.lock_directory.name,
++            },
++        )
++        self.environment.start()
++        self.addCleanup(self.environment.stop)
++
+     def test_simple_name(self):
+-        lock = NamedLock('test_lock')
++        lock = NamedLock("test_lock")
++
+         with lock:
+-            pass
++            self.assertTrue(lock.path.is_file())
++
++        # NamedLock must preserve its lock file after release.
++        self.assertTrue(lock.path.is_file())
+ 
+     def test_name_with_slash(self):
+-        lock = NamedLock('test/lock')
++        lock = NamedLock("test/lock")
++
+         with lock:
+-            pass
++            self.assertTrue(lock.path.is_file())
+ 
+     def test_name_with_emoji(self):
+-        lock = NamedLock('💖🔒')
++        lock = NamedLock("💖🔒")
++
+         with lock:
+-            pass
++            self.assertTrue(lock.path.is_file())
+ 
+     def test_named_lock_file_access_rights(self):
+-        lock = NamedLock('access_rights_test_lock')
+-        lock_path = Path(lock.path)
+-        access_rights = 0o666
++        lock = NamedLock("access_rights_test_lock")
++
+         with lock:
+-            assert Path(lock_path).stat().st_mode & access_rights == access_rights
++            access_rights = stat.S_IMODE(lock.path.stat().st_mode)
++            self.assertEqual(access_rights, 0o660)
++
++    def test_named_lock_rejects_missing_environment_variable(self):
++        with patch.dict(os.environ):
++            os.environ.pop("OVOS_COMBO_LOCK_DIR", None)
++
++            with self.assertRaisesRegex(
++                RuntimeError,
++                "OVOS_COMBO_LOCK_DIR",
++            ):
++                NamedLock("missing_environment")
++
++    def test_named_lock_rejects_relative_directory(self):
++        with patch.dict(
++            os.environ,
++            {"OVOS_COMBO_LOCK_DIR": "relative/locks"},
++        ):
++            with self.assertRaises(RuntimeError):
++                NamedLock("relative_directory")
++
++    def test_named_lock_rejects_missing_directory(self):
++        missing_directory = (
++            Path(self.lock_directory.name) / "missing"
++        )
++
++        with patch.dict(
++            os.environ,
++            {"OVOS_COMBO_LOCK_DIR": str(missing_directory)},
++        ):
++            with self.assertRaises(RuntimeError):
++                NamedLock("missing_directory")
++
++    def test_named_lock_rejects_file_as_directory(self):
++        not_a_directory = (
++            Path(self.lock_directory.name) / "not_a_directory"
++        )
++        not_a_directory.write_text("not a directory")
++
++        with patch.dict(
++            os.environ,
++            {"OVOS_COMBO_LOCK_DIR": str(not_a_directory)},
++        ):
++            with self.assertRaises(RuntimeError):
++                NamedLock("file_as_directory")
++
++    def test_named_lock_rejects_directory_symlink(self):
++        real_directory = (
++            Path(self.lock_directory.name) / "real_directory"
++        )
++        real_directory.mkdir()
++
++        symlink_directory = (
++            Path(self.lock_directory.name) / "symlink_directory"
++        )
++        symlink_directory.symlink_to(real_directory)
++
++        with patch.dict(
++            os.environ,
++            {"OVOS_COMBO_LOCK_DIR": str(symlink_directory)},
++        ):
++            with self.assertRaises(RuntimeError):
++                NamedLock("symlink_directory")
+diff -urN combo-lock-0.3.1.orig/tests/test_util.py combo-lock-0.3.1.work/tests/test_util.py
+--- combo-lock-0.3.1.orig/tests/test_util.py	2026-03-30 21:21:21.000000000 +0200
++++ combo-lock-0.3.1.work/tests/test_util.py	1970-01-01 01:00:00.000000000 +0100
+@@ -1,50 +0,0 @@
+-from pathlib import Path
+-from tempfile import TemporaryDirectory
+-from unittest import TestCase
+-from unittest.mock import patch
+-
+-from combo_lock.util import get_ram_directory, make_dir_with_global_permissions
+-
+-
+-class TestComboLock(TestCase):
+-    def test_ram_dir(self):
+-        ram_dir = get_ram_directory("test_combo_locks")
+-        assert ram_dir is not None
+-        access_rights = 0o777
+-        assert Path(ram_dir).stat().st_mode & access_rights == access_rights
+-
+-    def test_make_dir_with_global_permissions_allows_existing_directory(self):
+-        with TemporaryDirectory() as tmpdir:
+-            path = Path(tmpdir, "combo_locks")
+-            path.mkdir()
+-
+-            make_dir_with_global_permissions(path)
+-
+-            assert path.is_dir()
+-
+-    def test_make_dir_with_global_permissions_rejects_existing_file(self):
+-        with TemporaryDirectory() as tmpdir:
+-            path = Path(tmpdir, "combo_locks")
+-            path.write_text("not a directory")
+-
+-            with self.assertRaises(FileExistsError):
+-                make_dir_with_global_permissions(path)
+-
+-    def test_make_dir_with_global_permissions_handles_racing_directory_creation(self):
+-        with TemporaryDirectory() as tmpdir:
+-            path = Path(tmpdir, "combo_locks")
+-            original_mkdir = type(path).mkdir
+-            mkdir_called = False
+-
+-            def racing_mkdir(this, *args, **kwargs):
+-                nonlocal mkdir_called
+-                if this == path and not mkdir_called:
+-                    mkdir_called = True
+-                    original_mkdir(this, *args, **kwargs)
+-                    raise FileExistsError(this)
+-                return original_mkdir(this, *args, **kwargs)
+-
+-            with patch.object(type(path), "mkdir", new=racing_mkdir):
+-                make_dir_with_global_permissions(path)
+-
+-            assert path.is_dir()

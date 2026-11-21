@@ -1,0 +1,5 @@
+# OpenVoiceOS Layer 3 - MessageBus package configuration
+# Merged on top of the Layer 2 Runtime configuration.
+
+BR2_PACKAGE_PYTHON_OVOS_MESSAGEBUS=y
+BR2_ROOTFS_POST_BUILD_SCRIPT=""

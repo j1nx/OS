@@ -1,0 +1,22 @@
+{
+  "schema": "ovos-layer3-payload",
+  "version": 1,
+  "files": [
+    {
+      "source": "mkosi.images/ovos-messagebus/files/usr/lib/systemd/system/ovos-messagebus.service",
+      "destination": "usr/lib/systemd/system/ovos-messagebus.service"
+    }
+  ],
+  "extension_release": {
+    "template": "mkosi.images/ovos-messagebus/files/usr/lib/extension-release.d/extension-release.ovos-messagebus.in"
+  },
+  "package_exclusions": {
+    "python-tornado": [
+      "**/tornado/test/**",
+      "**/tornado/__init__.pyi",
+      "**/tornado/py.typed",
+      "**/tornado/speedups.pyi",
+      "**/tornado/testing.py"
+    ]
+  }
+}

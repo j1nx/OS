@@ -1,0 +1,10 @@
+config BR2_PACKAGE_PYTHON_RICH_CLICK
+        bool "python-rich-click"
+        depends on BR2_PACKAGE_PYTHON3
+        select BR2_PACKAGE_PYTHON_CLICK
+        select BR2_PACKAGE_PYTHON_RICH
+        help
+          Format Click command-line help output using Rich.
+
+          Provides rich-click as a Click-compatible interface
+          with richly formatted help messages.

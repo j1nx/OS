@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_LINGUATAG
+        bool "python-linguatag"
+        depends on BR2_PACKAGE_PYTHON3
+        help
+          BCP-47 language tag normalization and matching.
+
+          Provides language distance, closest-match resolution
+          and default-region functionality.

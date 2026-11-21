@@ -1,0 +1,12 @@
+config BR2_PACKAGE_PYTHON_OVOS_MESSAGEBUS
+        bool "python-ovos-messagebus"
+        depends on BR2_PACKAGE_PYTHON3
+        select BR2_PACKAGE_PYTHON_TORNADO
+        select BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+        select BR2_PACKAGE_PYTHON_OVOS_UTILS
+        select BR2_PACKAGE_PYTHON_OVOS_CONFIG
+        help
+          WebSocket message bus server for OpenVoiceOS.
+
+          Uses Tornado as the default server backend.
+          https://github.com/OpenVoiceOS/ovos-messagebus

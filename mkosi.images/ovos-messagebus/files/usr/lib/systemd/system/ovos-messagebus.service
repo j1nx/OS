@@ -1,0 +1,23 @@
+[Unit]
+Documentation=https://openvoiceos.github.io/ovos-docker/about/glossary/components/#ovos-messagebus
+Description=Open Voice OS - Message bus service
+Requires=ovos.service
+Requires=ovos-internal-network-ready.service
+After=ovos.service
+After=ovos-internal-network-ready.service
+Before=getty-pre.target
+PartOf=ovos.service
+
+[Service]
+User=ovos
+Group=ovos
+SupplementaryGroups=ovos-locks
+Environment=OVOS_COMBO_LOCK_DIR=/run/ovos/locks
+Environment=HOME=/home/ovos
+BindPaths=/run/ovos/locks
+ExecStart=/usr/bin/ovos-messagebus
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=ovos.service

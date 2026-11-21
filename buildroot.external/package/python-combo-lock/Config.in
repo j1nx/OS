@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_COMBO_LOCK
+	bool "python-combo-lock"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_FILELOCK
+	help
+	  Combined thread and process locks for OpenVoiceOS.
+
+	  NamedLock uses the explicitly configured shared lock
+	  directory from OVOS_COMBO_LOCK_DIR.

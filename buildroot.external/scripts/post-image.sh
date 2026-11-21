@@ -5,284 +5,212 @@ set -euo pipefail
 ###############################################################################
 # Buildroot post-image script
 #
-# OpenVoiceOS image generation
+# OpenVoiceOS Layer 1 kernel and module staging
 #
-# Buildroot produces:
-#   - rootfs.tar
-#   - Image
-#   - UEFI DTBs
+# Buildroot produces the finalized rootfs.tar and the kernel build artifacts.
+# This script stages the ARM64 kernel, its complete matching module tree, and
+# the Raspberry Pi 4 Device Tree files for the subsequent mkosi build.
 #
-# mkosi consumes the finalized Buildroot rootfs and becomes the systemd
-# image-generation layer.
+# Image creation is deliberately handled outside Buildroot by the Makefile
+# orchestration and mkosi. This script must not invoke mkosi or modify
+# mkosi.output.
 ###############################################################################
 
 ###############################################################################
 # Buildroot arguments
 #
-# Buildroot always passes BINARIES_DIR as $1.
-#
-# Our second argument is expected to be the board directory, supplied through
-# BR2_ROOTFS_POST_IMAGE_SCRIPT_ARGS.
+# Buildroot passes BINARIES_DIR as $1, followed by
+# BR2_ROOTFS_POST_SCRIPT_ARGS and BR2_ROOTFS_POST_IMAGE_SCRIPT_ARGS.
+# The current rpi4_defconfig supplies the board directory as the first
+# post-script argument.
 ###############################################################################
 
 BINARIES_DIR="${1:?Missing Buildroot BINARIES_DIR argument}"
 BOARD_DIR="${2:?Missing board directory argument}"
-
 BOARD_TYPE="$(basename "${BOARD_DIR}")"
 
 ###############################################################################
 # Buildroot-provided environment
 ###############################################################################
 
-: "${HOST_DIR:?HOST_DIR is not set}"
 : "${BASE_DIR:?BASE_DIR is not set}"
-
-###############################################################################
-# OpenVoiceOS / mkosi paths
-###############################################################################
-
-MKOSI="${HOST_DIR}/bin/mkosi"
-
-# The mkosi project lives at the top level of the build workspace.
-#
-# BASE_DIR is the Buildroot output base directory (e.g. /build/buildroot.output),
-# so the OpenVoiceOS/mkosi project itself is the parent directory in our
-# current build layout.
-#
-# This is intentionally derived rather than hard-coded to /build.
-PROJECT_DIR="$(dirname "${BASE_DIR}")"
-
-MKOSI_CONF="${PROJECT_DIR}/mkosi.conf"
-MKOSI_DROPIN_DIR="${PROJECT_DIR}/mkosi.conf.d"
-MKOSI_EXTRA_DIR="${PROJECT_DIR}/mkosi.extra"
-MKOSI_REPART_DIR="${PROJECT_DIR}/mkosi.repart"
-MKOSI_FINALIZE="${PROJECT_DIR}/mkosi.finalize"
 
 ###############################################################################
 # Buildroot artifacts
 ###############################################################################
 
 ROOTFS_TAR="${BINARIES_DIR}/rootfs.tar"
-KERNEL_BUILD_IMAGE="${BASE_DIR}/build/linux-custom/arch/arm64/boot/Image"
+KERNEL_BUILD_DIR="${BASE_DIR}/build/linux-custom/arch/arm64/boot"
+KERNEL_BUILD_IMAGE="${KERNEL_BUILD_DIR}/Image"
 KERNEL_IMAGE="${BINARIES_DIR}/Image"
-
-# RPi4 DTB produced by the Buildroot Linux package.
-DTB="${BASE_DIR}/build/linux-custom/arch/arm64/boot/dts/broadcom/bcm2711-rpi-4-b.dtb"
+DTB_SOURCE_DIR="${KERNEL_BUILD_DIR}/dts/broadcom"
+RPi4_DTB="${DTB_SOURCE_DIR}/bcm2711-rpi-4-b.dtb"
 
 ###############################################################################
-# Output
-#
-# Keep mkosi's generated artifacts together with the Buildroot image
-# artifacts for this first integration test.
+# mkosi kernel staging
 ###############################################################################
 
-MKOSI_OUTPUT_DIR="${PROJECT_DIR}/mkosi.output"
+MKOSI_KERNEL_DIR="${BINARIES_DIR}/mkosi.kernel"
 
 ###############################################################################
 # Helper functions
 ###############################################################################
 
 error() {
-    echo
-    echo "ERROR: $*" >&2
-    echo
+    printf '\nERROR: %s\n\n' "$*" >&2
     exit 1
 }
 
 info() {
-    echo
-    echo ">>> $*"
+    printf '\n>>> %s\n' "$*"
 }
 
 ###############################################################################
-# Stage ARM64 EFI-stub kernel
+# Validate the Buildroot output and input paths
 ###############################################################################
 
-info "Staging ARM64 EFI-stub kernel image"
+info "Validating finalized Buildroot artifacts"
 
-[ -f "${KERNEL_BUILD_IMAGE}" ] \
-    || error "ARM64 kernel Image not found: ${KERNEL_BUILD_IMAGE}"
-
-install -m 0644 \
-    "${KERNEL_BUILD_IMAGE}" \
-    "${KERNEL_IMAGE}"
-
-info "Kernel image staged at: ${KERNEL_IMAGE}"
-
-###############################################################################
-# Validate environment
-###############################################################################
-
-info "Validating OpenVoiceOS mkosi build environment"
-
-[ -x "${MKOSI}" ] \
-    || error "Buildroot host mkosi not found: ${MKOSI}"
-
-[ -f "${MKOSI_CONF}" ] \
-    || error "mkosi.conf not found: ${MKOSI_CONF}"
-
-[ -d "${MKOSI_DROPIN_DIR}" ] \
-    || error "mkosi.conf.d directory not found: ${MKOSI_DROPIN_DIR}"
+[ -d "${BOARD_DIR}" ] \
+    || error "Buildroot board directory not found: ${BOARD_DIR}"
 
 [ -f "${ROOTFS_TAR}" ] \
     || error "Buildroot rootfs archive not found: ${ROOTFS_TAR}"
 
-[ -f "${KERNEL_IMAGE}" ] \
-    || error "Buildroot kernel image not found: ${KERNEL_IMAGE}"
+[ -f "${KERNEL_BUILD_IMAGE}" ] \
+    || error "ARM64 kernel Image not found: ${KERNEL_BUILD_IMAGE}"
 
-[ -f "${DTB}" ] \
-    || error "Buildroot RPi4 DTB not found: ${DTB}"
+[ -f "${RPi4_DTB}" ] \
+    || error "Buildroot Raspberry Pi 4 DTB not found: ${RPi4_DTB}"
 
 ###############################################################################
-# Determine kernel version from the FINAL Buildroot rootfs artifact.
+# Determine the kernel module directory from the finalized rootfs archive.
 #
-# Do not use TARGET_DIR here.
+# Do not inspect TARGET_DIR here. Buildroot may remove or recreate it while
+# generating the final filesystem image. rootfs.tar is the authoritative
+# artifact for the module tree that will be shipped in the Runtime/Host image.
 #
-# The rootfs archive is the finalized Buildroot root filesystem artifact and
-# therefore the authoritative source for the installed kernel module tree.
+# Also verify modules.dep while reading the archive listing. The awk process
+# consumes the complete listing, avoiding an early-exit pipe with tar.
 ###############################################################################
 
-info "Determining kernel version from finalized Buildroot rootfs"
+info "Determining the kernel version from finalized rootfs.tar"
 
-KERNEL_VERSION="$(
-    tar -tf "${ROOTFS_TAR}" \
-        | sed -n \
-            's#^\./usr/lib/modules/\([^/][^/]*\)/$#\1#p' \
-        | head -n 1
-)"
+if ! MODULES_ARCHIVE_DIR="$(
+    tar -tf "${ROOTFS_TAR}" | awk '
+        {
+            entry = $0
+
+            if (module_dir == "" && entry ~ /^(\.\/)?usr\/lib\/modules\/[^/]+\/?$/) {
+                module_dir = entry
+                sub(/\/$/, "", module_dir)
+            }
+
+            if (module_dir != "" && entry == module_dir "/modules.dep") {
+                has_modules_dep = 1
+            }
+        }
+        END {
+            if (module_dir == "" || !has_modules_dep) {
+                exit 1
+            }
+            print module_dir
+        }
+    '
+)"; then
+    error "Could not find a complete /usr/lib/modules/<kernel-version> tree with modules.dep in ${ROOTFS_TAR}"
+fi
+
+# Tar archives may prefix entries with ./; normalize the extracted path while
+# retaining the exact archive member path for the extraction command above.
+MODULES_RELATIVE_DIR="${MODULES_ARCHIVE_DIR#./}"
+KERNEL_VERSION="${MODULES_RELATIVE_DIR##*/}"
 
 [ -n "${KERNEL_VERSION}" ] \
-    || error "Could not determine kernel version from ${ROOTFS_TAR}"
+    || error "Could not determine kernel version from ${MODULES_ARCHIVE_DIR}"
 
 info "Detected kernel version: ${KERNEL_VERSION}"
 
 ###############################################################################
-# Verify that the matching kernel module tree exists in the FINAL rootfs
-# archive.
-###############################################################################
-
-if ! tar -tf "${ROOTFS_TAR}" \
-        "./usr/lib/modules/${KERNEL_VERSION}/modules.dep" \
-        >/dev/null 2>&1; then
-    error \
-        "Kernel module metadata not found in finalized rootfs: " \
-        "/usr/lib/modules/${KERNEL_VERSION}/modules.dep"
-fi
-
-###############################################################################
-# Stage the Buildroot kernel and its complete module tree for mkosi.
+# Stage the complete Buildroot kernel module tree for mkosi.
 #
-# Buildroot produces the kernel image separately from rootfs.tar. The module
-# tree, however, is part of the finalized rootfs and must be made available
-# to mkosi together with the kernel.
+# mkosi needs the kernel image and its matching module tree when creating the
+# UKI and initrd. Keep the complete modules directory from the finalized
+# rootfs.tar; do not synthesize a reduced directory.
 #
-# mkosi uses the kernel/module tree when constructing the UKI and its initrd.
-# Therefore do not create a synthetic module directory containing only
-# vmlinux. Stage the complete Buildroot module tree.
+# mkosi.kernel is a generated staging directory owned by this script. Only
+# this specific directory is replaced; Buildroot outputs and mkosi.output are
+# left untouched.
 ###############################################################################
 
-info "Staging Buildroot kernel and module tree for mkosi"
+info "Staging Buildroot kernel and complete module tree"
 
-MKOSI_KERNEL_DIR="${BINARIES_DIR}/mkosi.kernel"
-MKOSI_KERNEL_MODULE_DIR="${MKOSI_KERNEL_DIR}/usr/lib/modules/${KERNEL_VERSION}"
-
-rm -rf "${MKOSI_KERNEL_DIR}"
-mkdir -p "${MKOSI_KERNEL_MODULE_DIR}"
-
-[ -f "${KERNEL_IMAGE}" ] \
-    || error "Buildroot kernel image not found: ${KERNEL_IMAGE}"
-
-info "Extracting Buildroot kernel module tree"
+rm -rf -- "${MKOSI_KERNEL_DIR}"
+mkdir -p "${MKOSI_KERNEL_DIR}"
 
 tar -xf "${ROOTFS_TAR}" \
     -C "${MKOSI_KERNEL_DIR}" \
-    "./usr/lib/modules/${KERNEL_VERSION}"
+    "${MODULES_ARCHIVE_DIR}"
 
-info "Staging Buildroot kernel image"
+MKOSI_KERNEL_MODULE_DIR="${MKOSI_KERNEL_DIR}/${MODULES_RELATIVE_DIR}"
+
+[ -f "${MKOSI_KERNEL_MODULE_DIR}/modules.dep" ] \
+    || error "Extracted kernel module metadata is missing: ${MKOSI_KERNEL_MODULE_DIR}/modules.dep"
 
 install -m 0644 \
-    "${KERNEL_IMAGE}" \
+    "${KERNEL_BUILD_IMAGE}" \
     "${MKOSI_KERNEL_MODULE_DIR}/vmlinuz"
+
+# Also publish the kernel Image in BINARIES_DIR for inspection and other
+# build steps that consume the conventional Buildroot artifact path.
+install -m 0644 \
+    "${KERNEL_BUILD_IMAGE}" \
+    "${KERNEL_IMAGE}"
+
+###############################################################################
+# Stage Raspberry Pi 4 Device Trees.
+#
+# The mkosi Host disk configuration selects broadcom/*.dtb from this staged
+# directory. Copy the BCM2711 DTBs produced by this kernel build.
+###############################################################################
 
 info "Staging Raspberry Pi Device Trees"
 
 MKOSI_DTB_DIR="${MKOSI_KERNEL_MODULE_DIR}/dtb/broadcom"
 mkdir -p "${MKOSI_DTB_DIR}"
 
-for dtb in "${BASE_DIR}/build/linux-custom/arch/arm64/boot/dts/broadcom/"bcm2711*.dtb; do
+shopt -s nullglob
+DTB_FILES=("${DTB_SOURCE_DIR}"/bcm2711*.dtb)
+shopt -u nullglob
+
+[ "${#DTB_FILES[@]}" -gt 0 ] \
+    || error "No BCM2711 Device Tree files found in ${DTB_SOURCE_DIR}"
+
+for dtb in "${DTB_FILES[@]}"; do
     install -m 0644 "${dtb}" "${MKOSI_DTB_DIR}/"
 done
 
-info "Staged DTB: /usr/lib/modules/${KERNEL_VERSION}/dtb/broadcom/bcm2711-rpi-4-b.dtb"
-info "Staged kernel: /usr/lib/modules/${KERNEL_VERSION}/vmlinuz"
-info "Staged modules: /usr/lib/modules/${KERNEL_VERSION}"
+[ -f "${MKOSI_DTB_DIR}/bcm2711-rpi-4-b.dtb" ] \
+    || error "The Raspberry Pi 4 Device Tree was not staged correctly"
 
 ###############################################################################
-# Display build inputs
+# Report staged inputs
 ###############################################################################
 
-info "OpenVoiceOS mkosi build inputs"
+info "OpenVoiceOS kernel inputs staged for mkosi"
 
-echo "  Project directory : ${PROJECT_DIR}"
-echo "  mkosi             : ${MKOSI}"
-echo "  mkosi.conf        : ${MKOSI_CONF}"
-echo "  Board directory   : ${BOARD_DIR}"
-echo "  Board type        : ${BOARD_TYPE}"
-echo "  Rootfs            : ${ROOTFS_TAR}"
-echo "  Kernel            : ${KERNEL_IMAGE}"
-echo "  DTB               : ${DTB}"
-echo "  Kernel version    : ${KERNEL_VERSION}"
-echo "  mkosi output      : ${MKOSI_OUTPUT_DIR}"
+printf '  Buildroot base dir : %s\n' "${BASE_DIR}"
+printf '  Binaries dir       : %s\n' "${BINARIES_DIR}"
+printf '  Board directory    : %s\n' "${BOARD_DIR}"
+printf '  Board type         : %s\n' "${BOARD_TYPE}"
+printf '  Rootfs archive     : %s\n' "${ROOTFS_TAR}"
+printf '  Kernel image       : %s\n' "${KERNEL_IMAGE}"
+printf '  Kernel version     : %s\n' "${KERNEL_VERSION}"
+printf '  Kernel staging     : %s\n' "${MKOSI_KERNEL_MODULE_DIR}"
+printf '  Device Trees       : %s (%s files)\n' "${MKOSI_DTB_DIR}" "${#DTB_FILES[@]}"
 
-###############################################################################
-# Clean only the previous mkosi test output.
-#
-# Do NOT clean the Buildroot images directory itself.
-###############################################################################
-
-rm -rf "${MKOSI_OUTPUT_DIR}"
-mkdir -p "${MKOSI_OUTPUT_DIR}"
-
-###############################################################################
-# Build with mkosi
-#
-# Important:
-#
-#   --directory "${PROJECT_DIR}"
-#
-# makes the top-level OpenVoiceOS directory the mkosi project directory.
-#
-# Therefore mkosi discovers:
-#
-#   ${PROJECT_DIR}/mkosi.conf
-#   ${PROJECT_DIR}/mkosi.conf.d/
-#   ${PROJECT_DIR}/mkosi.extra/
-#   ${PROJECT_DIR}/mkosi.repart/
-#   ${PROJECT_DIR}/mkosi.finalize
-#
-# We explicitly use the Buildroot host PATH so all systemd/mkosi helper
-# binaries installed by Buildroot are preferred.
-###############################################################################
-
-info "Running mkosi"
-export SYSTEMD_REPART_MKFS_OPTIONS_VFAT="-S 512"
-
-"${MKOSI}" \
-    --debug \
-    --debug-workspace \
-    --directory="${PROJECT_DIR}"
-
-###############################################################################
-# Finished
-###############################################################################
-
-info "mkosi image generation completed"
-
-echo "Generated artifacts:"
-find "${MKOSI_OUTPUT_DIR}" \
-    -maxdepth 2 \
-    -type f \
-    -printf '  %p\n' \
-    | sort
+info "Buildroot post-image staging completed"
+printf '  mkosi input tree: %s\n' "${MKOSI_KERNEL_DIR}"
+printf '  Next step: invoke mkosi from the top-level Makefile orchestration.\n'
 
 exit 0
