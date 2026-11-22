@@ -1,0 +1,4 @@
+# SHA-256 of the pinned upstream source archive.
+sha256  6c8176361332671f6ec4c48961a25eb302c62ee26619a1ecacc827ca11c0ea7e  ovos-tui-client-fb44482a33a067d36907042ac4fa0f9792702e76.tar.gz
+# SHA-256 of the upstream Apache-2.0 license file.
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE
