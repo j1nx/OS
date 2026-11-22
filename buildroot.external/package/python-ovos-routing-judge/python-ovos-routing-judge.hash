@@ -1,0 +1,4 @@
+# SHA-256 of the pinned upstream source archive.
+sha256  0a76c4c4afabe08923b2063cb9af709911bf528bf6a530626bd1eb71c10e760c  ovos-routing-judge-e0d9a96b8b27726f99a3f7d5fe8069d236673a5f.tar.gz
+# SHA-256 of the upstream Apache-2.0 license file.
+sha256  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
