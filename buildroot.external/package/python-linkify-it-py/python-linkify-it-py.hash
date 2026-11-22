@@ -1,0 +1,4 @@
+# SHA-256 from PyPI's verified publishing provenance (upstream commit 84af472).
+sha256  907acd2d17ac1fbb9ddb62c8957ccbd6158cac602231a15c3b0cd1e215f03cee  linkify_it_py-2.2.0.tar.gz
+# SHA-256 computed from upstream LICENSE at the same commit.
+sha256  db5d71f61f0f781f5078df4b6a00d5d3c799fb0bb82bcf448a688e9762618a2e  LICENSE

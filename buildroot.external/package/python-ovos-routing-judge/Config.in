@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_OVOS_ROUTING_JUDGE
+	bool "python-ovos-routing-judge"
+	depends on BR2_PACKAGE_PYTHON3
+	help
+	  Pure-Python judge for OVOS skill routing and golden-utterance tests.
+
+	  Runtime dependency of ovos-tui-client.
+
+	  https://github.com/emkay-voice/ovos-routing-judge

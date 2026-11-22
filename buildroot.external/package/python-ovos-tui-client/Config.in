@@ -1,0 +1,17 @@
+config BR2_PACKAGE_PYTHON_OVOS_TUI_CLIENT
+	bool "python-ovos-tui-client"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_TEXTUAL
+	select BR2_PACKAGE_PYTHON_LINKIFY_IT_PY
+	select BR2_PACKAGE_PYTHON_PACKAGING
+	select BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	select BR2_PACKAGE_PYTHON_OVOS_CONFIG
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_ROUTING_JUDGE
+	help
+	  Textual terminal client for interacting with and testing OpenVoiceOS.
+
+	  Installs the ovos-tui command. The optional web extra and pip-based
+	  channel installer are intentionally not enabled in the shared Runtime.
+
+	  https://github.com/andlo/ovos-tui-client

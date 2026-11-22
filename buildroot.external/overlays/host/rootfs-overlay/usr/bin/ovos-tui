@@ -1,0 +1,62 @@
+#!/bin/sh
+# Host-side launcher for the Layer 2 OVOS TUI.
+# The Python application and its dependencies remain inside the Runtime image.
+
+set -eu
+
+RUNTIME_IMAGE=/var/lib/portables/ovos-runtime
+RUNTIME_COMMAND=/usr/bin/ovos-tui
+SYSTEMD_RUN=/usr/bin/systemd-run
+SUDO=/usr/bin/sudo
+
+# Keep this default aligned with the Host's ovos0 bridge configuration.
+BUS_HOST=${OVOS_TUI_HOST:-172.31.255.1}
+BUS_PORT=${OVOS_TUI_PORT:-8181}
+
+fail() {
+    printf 'ovos-tui: %s\n' "$*" >&2
+    exit 1
+}
+
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+    fail 'an interactive terminal is required'
+fi
+
+if [ ! -e "$RUNTIME_IMAGE" ]; then
+    fail "Layer 2 Runtime is not installed: $RUNTIME_IMAGE"
+fi
+
+if [ ! -x "$SYSTEMD_RUN" ]; then
+    fail "systemd-run is not available: $SYSTEMD_RUN"
+fi
+
+if [ ! -x "$SUDO" ]; then
+    fail "sudo is not available: $SUDO"
+fi
+
+if [ ! -d /run/ovos/locks ]; then
+    fail 'the shared OVOS lock directory is missing: /run/ovos/locks'
+fi
+
+if [ ! -d /home/ovos ]; then
+    fail 'the persistent OVOS home directory is missing: /home/ovos'
+fi
+
+# This transient service mirrors the tested Runtime execution context.
+# ProtectHome=tmpfs restricts home access; BindPaths re-exposes only the
+# persistent OVOS home and the shared lock directory required by the Runtime.
+exec "$SUDO" "$SYSTEMD_RUN" \
+    --pty \
+    --wait \
+    --collect \
+    -p "RootImage=$RUNTIME_IMAGE" \
+    -p PrivateNetwork=no \
+    -p User=ovos \
+    -p Group=ovos \
+    -p SupplementaryGroups=ovos-locks \
+    -p ProtectHome=tmpfs \
+    -p 'BindPaths=/run/ovos/locks /home/ovos' \
+    -p BindReadOnlyPaths=/run/dbus/system_bus_socket \
+    -E OVOS_COMBO_LOCK_DIR=/run/ovos/locks \
+    -E HOME=/home/ovos \
+    "$RUNTIME_COMMAND" --host "$BUS_HOST" --port "$BUS_PORT" "$@"
