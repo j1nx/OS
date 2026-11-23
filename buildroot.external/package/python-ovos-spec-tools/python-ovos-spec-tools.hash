@@ -1,2 +1,3 @@
-# SHA-256 from official PyPI release metadata
-sha256  5aff508de2cc244bb65cff4abe7c6bbb96696c7719d972642383911cf1a98d2c  ovos_spec_tools-1.17.1a1.tar.gz
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: acdc6cbf1a7655dad8e2743cef01d902ddfb6989
+sha256  15bc43973fe1930a05a13204eaff9054d4919a6332fd2ad5fe734c5bb476b789  ovos-spec-tools-acdc6cbf1a7655dad8e2743cef01d902ddfb6989.tar.gz
