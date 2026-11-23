@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_AUDIOOP_LTS
+	bool "python-audioop-lts"
+	depends on BR2_PACKAGE_PYTHON3
+	help
+	  Long-term-support port of Python's removed audioop module.
+
+	  Requires Python 3.13 or newer.
+
+	  https://github.com/AbstractUmbra/audioop

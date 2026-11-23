@@ -1,0 +1,24 @@
+config BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	bool "python-ovos-plugin-manager"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	select BR2_PACKAGE_PYTHON_OVOS_CONFIG
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	select BR2_PACKAGE_PYTHON_COMBO_LOCK
+	select BR2_PACKAGE_PYTHON_REQUESTS
+	select BR2_PACKAGE_PYTHON_QUEBRA_FRASES
+	select BR2_PACKAGE_PYTHON_SETUPTOOLS
+	select BR2_PACKAGE_PYTHON_STANDARD_AIFC
+	select BR2_PACKAGE_PYTHON_AUDIOOP_LTS
+	select BR2_PACKAGE_PYTHON_PYDANTIC
+	help
+	  Plugin discovery, loading and configuration framework
+	  for the OpenVoiceOS ecosystem.
+
+	  https://github.com/OpenVoiceOS/ovos-plugin-manager
+
+comment "python-ovos-plugin-manager needs host Rust support"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS

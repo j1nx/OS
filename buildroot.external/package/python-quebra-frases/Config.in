@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_QUEBRA_FRASES
+	bool "python-quebra-frases"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_REGEX
+	help
+	  Tokenizer that chunks strings into byte-sized pieces.
+
+	  https://github.com/OpenVoiceOS/quebra_frases

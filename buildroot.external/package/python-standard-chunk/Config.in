@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PYTHON_STANDARD_CHUNK
+	bool "python-standard-chunk"
+	depends on BR2_PACKAGE_PYTHON3
+	help
+	  Redistribution of Python's removed standard-library chunk module.
+
+	  https://github.com/youknowone/python-deadlib

@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_STANDARD_AIFC
+	bool "python-standard-aifc"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_STANDARD_CHUNK
+	select BR2_PACKAGE_PYTHON_AUDIOOP_LTS
+	help
+	  Redistribution of Python's removed standard-library aifc module.
+
+	  https://github.com/youknowone/python-deadlib
