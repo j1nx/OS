@@ -33,4 +33,5 @@ menu "Additional drivers, libraries and/or applications"
 	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-quebra-frases/Config.in"
 	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-standard-aifc/Config.in"
 	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-standard-chunk/Config.in"
+	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-rapidfuzz/Config.in"
 endmenu
