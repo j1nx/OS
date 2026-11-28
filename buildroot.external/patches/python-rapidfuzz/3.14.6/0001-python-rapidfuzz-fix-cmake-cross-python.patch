@@ -1,20 +1,42 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -42,32 +42,76 @@
-   add_link_options(-fexceptions)
- endif()
- 
+@@ -42,31 +42,138 @@
 -if(CMAKE_VERSION VERSION_LESS 3.18)
 -  find_package(
 -    Python
 -    COMPONENTS Interpreter Development
 -    REQUIRED)
+-else()
+-  set(Python_ARTIFACTS_INTERACTIVE TRUE)
+-  find_package(
+-    Python
+-    COMPONENTS Interpreter Development.Module
+-    REQUIRED)
+-endif()
+-
+-if(CMAKE_VERSION VERSION_LESS 3.17)
+-  execute_process(
+-    COMMAND
+-      "${Python_EXECUTABLE}" -c
+-      "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX').split('.')[1])"
+-    OUTPUT_VARIABLE Python_SOABI
+-    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ECHO STDOUT)
+-  message(STATUS "Corrected SOABI: ${Python_SOABI}")
+-elseif("${Python_INTERPRETER_ID}" STREQUAL "PyPy")
+-  message(STATUS "PyPy SOABI: ${Python_SOABI}")
+-  execute_process(
+-    COMMAND
+-      "${Python_EXECUTABLE}" -c
+-      "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX').split('.')[1])"
+-    OUTPUT_VARIABLE Python_SOABI
+-    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ECHO STDOUT)
+-  message(STATUS "Corrected SOABI: ${Python_SOABI}")
+-endif()
 +if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.1 AND CMAKE_CROSSCOMPILING)
 +  # Keep host Python (used for Cython) separate from target Python
 +  # (used to build the extension modules).
 +  cmake_policy(SET CMP0190 NEW)
-+  find_package(Python COMPONENTS Development.Module REQUIRED)
 +
 +  set(Python_ARTIFACTS_PREFIX "_HOST")
 +  find_package(Python COMPONENTS Interpreter REQUIRED)
@@ -23,12 +45,73 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 +  set(RAPIDFUZZ_PYTHON_INTERPRETER Python_HOST::Interpreter)
 +  set(RAPIDFUZZ_PYTHON_EXECUTABLE "${Python_HOST_EXECUTABLE}")
 +  set(RAPIDFUZZ_PYTHON_INTERPRETER_ID "${Python_HOST_INTERPRETER_ID}")
- else()
--  set(Python_ARTIFACTS_INTERACTIVE TRUE)
--  find_package(
--    Python
--    COMPONENTS Interpreter Development.Module
--    REQUIRED)
++
++  # Buildroot exposes the target Python sysconfigdata to the host
++  # interpreter through PYTHONPATH and _PYTHON_SYSCONFIGDATA_NAME.
++  if(NOT DEFINED ENV{_PYTHON_SYSCONFIGDATA_NAME} OR
++     "$ENV{_PYTHON_SYSCONFIGDATA_NAME}" STREQUAL "")
++    message(FATAL_ERROR
++      "Buildroot target Python sysconfigdata is not available in the build environment")
++  endif()
++
++  if(NOT CMAKE_SYSROOT)
++    message(FATAL_ERROR
++      "CMAKE_SYSROOT is required to locate target Python headers")
++  endif()
++
++  execute_process(
++    COMMAND
++      "${RAPIDFUZZ_PYTHON_EXECUTABLE}" -c
++      "import sysconfig; print(sysconfig.get_config_var('SOABI') or '')"
++    RESULT_VARIABLE _rapidfuzz_python_soabi_result
++    OUTPUT_VARIABLE _rapidfuzz_python_soabi
++    OUTPUT_STRIP_TRAILING_WHITESPACE)
++
++  if(NOT _rapidfuzz_python_soabi_result EQUAL 0 OR
++     NOT _rapidfuzz_python_soabi)
++    message(FATAL_ERROR
++      "Could not determine target Python SOABI using the target sysconfigdata")
++  endif()
++
++  execute_process(
++    COMMAND
++      "${RAPIDFUZZ_PYTHON_EXECUTABLE}" -c
++      "import sysconfig; print(sysconfig.get_config_var('INCLUDEPY') or '')"
++    RESULT_VARIABLE _rapidfuzz_python_include_result
++    OUTPUT_VARIABLE _rapidfuzz_python_include
++    OUTPUT_STRIP_TRAILING_WHITESPACE)
++
++  if(NOT _rapidfuzz_python_include_result EQUAL 0 OR
++     NOT _rapidfuzz_python_include)
++    message(FATAL_ERROR
++      "Could not determine target Python INCLUDEPY using the target sysconfigdata")
++  endif()
++
++  if(NOT IS_ABSOLUTE "${_rapidfuzz_python_include}")
++    message(FATAL_ERROR
++      "Target Python INCLUDEPY is not an absolute path: ${_rapidfuzz_python_include}")
++  endif()
++
++  string(REGEX REPLACE "/+$" "" _rapidfuzz_sysroot "${CMAKE_SYSROOT}")
++  set(_rapidfuzz_python_include_dir
++      "${_rapidfuzz_sysroot}${_rapidfuzz_python_include}")
++
++  if(NOT EXISTS "${_rapidfuzz_python_include_dir}/Python.h")
++    message(FATAL_ERROR
++      "Target Python header not found: ${_rapidfuzz_python_include_dir}/Python.h")
++  endif()
++
++  # FindPython's artifact variable must use the absolute path inside
++  # Buildroot's target sysroot, not the target's /usr/include path.
++  set(Python_INCLUDE_DIR "${_rapidfuzz_python_include_dir}")
++  find_package(Python COMPONENTS Development.Module REQUIRED)
++
++  # Development.Module does not execute a target interpreter. Use the
++  # target sysconfigdata value for the extension module suffix instead.
++  set(Python_SOABI "${_rapidfuzz_python_soabi}")
++  message(STATUS "Target Python SOABI: ${Python_SOABI}")
++  message(STATUS "Target Python include dir: ${Python_INCLUDE_DIR}")
++else()
 +  if(CMAKE_VERSION VERSION_LESS 3.18)
 +    find_package(
 +      Python
@@ -45,29 +128,25 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 +  set(RAPIDFUZZ_PYTHON_INTERPRETER Python::Interpreter)
 +  set(RAPIDFUZZ_PYTHON_EXECUTABLE "${Python_EXECUTABLE}")
 +  set(RAPIDFUZZ_PYTHON_INTERPRETER_ID "${Python_INTERPRETER_ID}")
- endif()
- 
--if(CMAKE_VERSION VERSION_LESS 3.17)
-+# With CMP0190, FindPython does not execute a target interpreter when only
-+# Development.Module is requested, so Python_SOABI can be empty. Buildroot's
-+# Python package environment provides the target sysconfigdata to the host
-+# interpreter through PYTHONPATH and _PYTHON_SYSCONFIGDATA_NAME.
++endif()
++
 +if(CMAKE_CROSSCOMPILING AND NOT Python_SOABI)
-+  if(NOT DEFINED ENV{_PYTHON_SYSCONFIGDATA_NAME})
++  if(NOT DEFINED ENV{_PYTHON_SYSCONFIGDATA_NAME} OR
++     "$ENV{_PYTHON_SYSCONFIGDATA_NAME}" STREQUAL "")
 +    message(FATAL_ERROR
 +      "Buildroot target Python sysconfigdata is not available in the build environment")
 +  endif()
 +
-   execute_process(
-     COMMAND
--      "${Python_EXECUTABLE}" -c
++  execute_process(
++    COMMAND
 +      "${RAPIDFUZZ_PYTHON_EXECUTABLE}" -c
 +      "import sysconfig; print(sysconfig.get_config_var('SOABI') or '')"
 +    RESULT_VARIABLE _rapidfuzz_python_soabi_result
 +    OUTPUT_VARIABLE _rapidfuzz_python_soabi
 +    OUTPUT_STRIP_TRAILING_WHITESPACE)
 +
-+  if(NOT _rapidfuzz_python_soabi_result EQUAL 0 OR NOT _rapidfuzz_python_soabi)
++  if(NOT _rapidfuzz_python_soabi_result EQUAL 0 OR
++     NOT _rapidfuzz_python_soabi)
 +    message(FATAL_ERROR
 +      "Could not determine target Python SOABI using the target sysconfigdata")
 +  endif()
@@ -78,24 +157,24 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 +  execute_process(
 +    COMMAND
 +      "${RAPIDFUZZ_PYTHON_EXECUTABLE}" -c
-       "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX').split('.')[1])"
-     OUTPUT_VARIABLE Python_SOABI
-     OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ECHO STDOUT)
-   message(STATUS "Corrected SOABI: ${Python_SOABI}")
--elseif("${Python_INTERPRETER_ID}" STREQUAL "PyPy")
++      "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX').split('.')[1])"
++    OUTPUT_VARIABLE Python_SOABI
++    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ECHO STDOUT)
++  message(STATUS "Corrected SOABI: ${Python_SOABI}")
 +elseif("${RAPIDFUZZ_PYTHON_INTERPRETER_ID}" STREQUAL "PyPy")
-   message(STATUS "PyPy SOABI: ${Python_SOABI}")
-   execute_process(
-     COMMAND
--      "${Python_EXECUTABLE}" -c
++  message(STATUS "PyPy SOABI: ${Python_SOABI}")
++  execute_process(
++    COMMAND
 +      "${RAPIDFUZZ_PYTHON_EXECUTABLE}" -c
-       "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX').split('.')[1])"
-     OUTPUT_VARIABLE Python_SOABI
-     OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ECHO STDOUT)
++      "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX').split('.')[1])"
++    OUTPUT_VARIABLE Python_SOABI
++    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ECHO STDOUT)
++  message(STATUS "Corrected SOABI: ${Python_SOABI}")
++endif()
 diff --git a/src/rapidfuzz/CMakeLists.txt b/src/rapidfuzz/CMakeLists.txt
 --- a/src/rapidfuzz/CMakeLists.txt
 +++ b/src/rapidfuzz/CMakeLists.txt
-@@ -14,7 +14,7 @@
+@@ -14,7 +14,7 @@ function(create_cython_target _name)
        MAIN_DEPENDENCY "${CMAKE_CURRENT_LIST_DIR}/${_name}.pyx"
        VERBATIM
        COMMAND
@@ -107,7 +186,7 @@ diff --git a/src/rapidfuzz/CMakeLists.txt b/src/rapidfuzz/CMakeLists.txt
 diff --git a/src/rapidfuzz/distance/CMakeLists.txt b/src/rapidfuzz/distance/CMakeLists.txt
 --- a/src/rapidfuzz/distance/CMakeLists.txt
 +++ b/src/rapidfuzz/distance/CMakeLists.txt
-@@ -14,7 +14,7 @@
+@@ -14,7 +14,7 @@ function(create_cython_target _name)
        MAIN_DEPENDENCY "${CMAKE_CURRENT_LIST_DIR}/${_name}.pyx"
        VERBATIM
        COMMAND
