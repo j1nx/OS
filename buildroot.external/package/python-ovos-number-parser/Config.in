@@ -1,0 +1,14 @@
+config BR2_PACKAGE_PYTHON_OVOS_NUMBER_PARSER
+	bool "python-ovos-number-parser"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_LINGUATAG
+	select BR2_PACKAGE_PYTHON_NUMTAG
+	select BR2_PACKAGE_PYTHON_UNICODE_RBNF
+	select BR2_PACKAGE_PYTHON_QUEBRA_FRASES
+	help
+	  OpenVoiceOS multilingual number parsing and formatting library.
+
+	  Provides number extraction, normalization and pronunciation
+	  across multiple languages.
+
+	  https://github.com/OpenVoiceOS/ovos-number-parser
