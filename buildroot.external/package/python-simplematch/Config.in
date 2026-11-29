@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_SIMPLEMATCH
+	bool "python-simplematch"
+	depends on BR2_PACKAGE_PYTHON3
+	help
+	  Minimal and readable string pattern matching library.
+
+	  Provides simple wildcard-based string matching functionality.
+
+	  https://github.com/tfeldmann/simplematch

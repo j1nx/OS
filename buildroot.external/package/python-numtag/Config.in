@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_NUMTAG
+	bool "python-numtag"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_LINGUATAG
+	help
+	  Number tagging and parsing library.
+
+	  Numtag identifies numbers in text and provides their
+	  normalized values, types and character offsets.
+
+	  https://github.com/TigreGotico/numtag

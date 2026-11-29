@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_UNICODE_RBNF
+	bool "python-unicode-rbnf"
+	depends on BR2_PACKAGE_PYTHON3
+	help
+	  Pure Python implementation of Unicode Rule-Based Number
+	  Formatting (RBNF).
+
+	  Supports spelling out numbers using locale-specific rules
+	  from the Unicode Common Locale Data Repository.
+
+	  https://github.com/rhasspy/unicode-rbnf
