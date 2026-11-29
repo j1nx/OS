@@ -1,2 +1,4 @@
-# SHA-256 from official PyPI release metadata
-sha256  1dcf4e1db5cf0010933819fb1b10e51908bacc96dd13a323e0e1ecf7774cc38f  ovos_bus_client-2.11.29a1.tar.gz
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 6f99aed816f50f209a37844521fb3118a72176e6
+sha256  b9e8fac3354325e799ddf9b6eb9200fe788a99f21e4be76e411e439b69800c87  ovos-bus-client-6f99aed816f50f209a37844521fb3118a72176e6.tar.gz
+sha256  1d962ebf89890a5f4f3cb6b5e5684f77e7015d22cca52bb5271a890610c56b4d  LICENSE
