@@ -1,0 +1,4 @@
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 62271646aaf3b9d0536296dc5832deb9517c9e1e
+sha256  8fb4a7968d46726df2146e4101c0de207a636634b8bd244ef2798415afebcaf6  ovos-gui-api-client-62271646aaf3b9d0536296dc5832deb9517c9e1e.tar.gz
+sha256  2fa0ad9b23aa400239909375d66e6908df6cea0e0724e597f395a5ec5b630b18  LICENSE

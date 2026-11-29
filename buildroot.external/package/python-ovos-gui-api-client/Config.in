@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_OVOS_GUI_API_CLIENT
+	bool "python-ovos-gui-api-client"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_OVOS_CONFIG
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	help
+	  Public GUI client interface for OpenVoiceOS skills
+	  and plugins.
+
+	  https://github.com/OpenVoiceOS/ovos-gui-api-client
