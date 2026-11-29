@@ -1,0 +1,10 @@
+config BR2_PACKAGE_PYTHON_PADACIOSO
+	bool "python-padacioso"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_SIMPLEMATCH
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	help
+	  Lightweight intent parser used by OpenVoiceOS.
+
+	  https://github.com/OpenVoiceOS/padacioso
