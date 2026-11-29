@@ -5,8 +5,9 @@
 ################################################################################
 
 PYTHON_OVOS_CONFIG_VERSION = 3.9.0a2
-PYTHON_OVOS_CONFIG_SOURCE = ovos_config-$(PYTHON_OVOS_CONFIG_VERSION).tar.gz
-PYTHON_OVOS_CONFIG_SITE = https://files.pythonhosted.org/packages/a5/7f/a6235b75f1dd4002c33e80c9098b78978a763b5a309ac5039c6f7c6eb037
+PYTHON_OVOS_CONFIG_COMMIT = 8d80b5922ad661c7d57a7edacf50191e8318aefb
+PYTHON_OVOS_CONFIG_SOURCE = ovos-config-$(PYTHON_OVOS_CONFIG_COMMIT).tar.gz
+PYTHON_OVOS_CONFIG_SITE = $(call github,OpenVoiceOS,ovos-config,$(PYTHON_OVOS_CONFIG_COMMIT))
 PYTHON_OVOS_CONFIG_SETUP_TYPE = setuptools
 PYTHON_OVOS_CONFIG_LICENSE = Apache-2.0
 PYTHON_OVOS_CONFIG_LICENSE_FILES = LICENSE

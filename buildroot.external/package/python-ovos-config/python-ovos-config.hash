@@ -1,2 +1,4 @@
-# SHA256 checksum from PyPI
-sha256  1ef7eaf83f7bdb4de6cdc3b6121903bd8bb5426a85c862c08f6c109e0fd9a58b  ovos_config-3.9.0a2.tar.gz
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 8d80b5922ad661c7d57a7edacf50191e8318aefb
+sha256  1b747936c77955ae3dec91d43253a01a37787d0bc8ab0708b56f416f6bdf3e8e  ovos-config-8d80b5922ad661c7d57a7edacf50191e8318aefb.tar.gz
+sha256  4eeeee2c824d5c8a83d22677c29a305ac0274902319f3a9b2d9dd3c53591c87c  LICENSE
