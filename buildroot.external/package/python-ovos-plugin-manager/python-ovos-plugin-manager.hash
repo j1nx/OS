@@ -1,2 +1,4 @@
-# SHA-256 from official PyPI release metadata
-sha256  08e5189093237ebe33ddba9eb915321603749a3b1c8b90b1f6a815c285d28b1a  ovos_plugin_manager-3.1.0a1.tar.gz
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 1cc719779d5f6bcbfb1f8d01243e4b47156ad45e
+sha256  5c661c86a6b1f344ba2b5c18a093db1e274f2d11073c51b43440faaecf8b0e62  ovos-plugin-manager-1cc719779d5f6bcbfb1f8d01243e4b47156ad45e.tar.gz
+sha256  7d81e4a305bd25c68472a08f4d76016b2349f49d6519d6156fb31ff68cbaa046  LICENSE
