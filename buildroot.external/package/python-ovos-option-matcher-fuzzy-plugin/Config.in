@@ -1,0 +1,15 @@
+config BR2_PACKAGE_PYTHON_OVOS_OPTION_MATCHER_FUZZY_PLUGIN
+	bool "python-ovos-option-matcher-fuzzy-plugin"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	depends on BR2_PACKAGE_PYTHON_RAPIDFUZZ
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_LANGCODES
+	select BR2_PACKAGE_PYTHON_NUMTAG
+	help
+	  Fuzzy matching OptionMatcher agent plugin for OpenVoiceOS.
+
+	  Provides fuzzy matching of user responses against
+	  available options through the OVOS Plugin Manager.
+
+	  https://github.com/OpenVoiceOS/ovos-option-matcher-fuzzy-plugin
