@@ -1,0 +1,23 @@
+config BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	bool "python-ovos-workshop"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	depends on BR2_PACKAGE_PYTHON_RAPIDFUZZ
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	select BR2_PACKAGE_PYTHON_OVOS_GUI_API_CLIENT
+	select BR2_PACKAGE_PYTHON_OVOS_CONFIG
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	select BR2_PACKAGE_PYTHON_OVOS_YES_NO_PLUGIN
+	select BR2_PACKAGE_PYTHON_OVOS_OPTION_MATCHER_FUZZY_PLUGIN
+	select BR2_PACKAGE_PYTHON_OVOS_NUMBER_PARSER
+	select BR2_PACKAGE_PYTHON_LANGCODES
+	select BR2_PACKAGE_PYTHON_PADACIOSO
+	help
+	  Base classes, decorators and helpers for building
+	  skills and applications for OpenVoiceOS.
+
+	  Provides the common OVOS skill framework, resource
+	  handling, intent decorators and skill launcher.
+
+	  https://github.com/OpenVoiceOS/ovos-workshop
