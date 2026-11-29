@@ -1,0 +1,14 @@
+config BR2_PACKAGE_PYTHON_OVOS_YES_NO_PLUGIN
+	bool "python-ovos-yes-no-plugin"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_QUEBRA_FRASES
+	select BR2_PACKAGE_PYTHON_LANGCODES
+	help
+	  Yes/no answer parsing agent for OpenVoiceOS.
+
+	  Provides heuristic yes/no answer recognition
+	  through the OVOS Plugin Manager.
+
+	  https://github.com/OpenVoiceOS/ovos-YesNo-plugin

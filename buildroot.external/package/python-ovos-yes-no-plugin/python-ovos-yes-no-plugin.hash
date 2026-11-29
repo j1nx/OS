@@ -1,0 +1,4 @@
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 536fe938eef37de2c0ec0081e5e577334bed80dd
+sha256  54a9a6ac7bd6b4d0c69e3273143c630e55e33a9c9fd589a87d7f68c6110fa65a  ovos-YesNo-plugin-536fe938eef37de2c0ec0081e5e577334bed80dd.tar.gz
+sha256  c03b2d83102c4d5f99622d429e109c10556c6a7073262769b263ddc520554914  LICENSE
