@@ -1,0 +1,23 @@
+config BR2_PACKAGE_PYTHON_OVOS_CORE
+	bool "python-ovos-core"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_REQUESTS
+	depends on BR2_PACKAGE_PYTHON_PACKAGING
+	depends on BR2_PACKAGE_PYTHON_DATEUTIL
+	depends on BR2_PACKAGE_PYTHON_COMBO_LOCK
+	depends on BR2_PACKAGE_PYTHON_OVOS_UTILS
+	depends on BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	depends on BR2_PACKAGE_PYTHON_OVOS_CONFIG
+	depends on BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	depends on BR2_PACKAGE_PYTHON_RAPIDFUZZ
+	depends on BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	depends on BR2_PACKAGE_PYTHON_LANGCODES
+	help
+	  Central application orchestration and skill management
+	  service for OpenVoiceOS.
+
+	  Provides the OVOS Core runtime, intent service and
+	  skill installer entry points.
+
+	  https://github.com/OpenVoiceOS/ovos-core

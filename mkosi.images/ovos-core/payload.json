@@ -1,0 +1,13 @@
+{
+  "schema": "ovos-layer3-payload",
+  "version": 1,
+  "files": [
+    {
+      "source": "mkosi.images/ovos-core/files/usr/lib/systemd/system/ovos-core.service",
+      "destination": "usr/lib/systemd/system/ovos-core.service"
+    }
+  ],
+  "extension_release": {
+    "template": "mkosi.images/ovos-core/files/usr/lib/extension-release.d/extension-release.ovos-core.in"
+  }
+}

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Description=Open Voice OS - Core service
+
+Requires=ovos.service
+Requires=ovos-messagebus.service
+
+After=ovos.service
+After=ovos-messagebus.service
+
+PartOf=ovos.service
+PartOf=ovos-messagebus.service
+
+[Service]
+User=ovos
+Group=ovos
+SupplementaryGroups=ovos-locks
+
+Environment=OVOS_COMBO_LOCK_DIR=/run/ovos/locks
+Environment=HOME=/home/ovos
+
+BindPaths=/run/ovos/locks
+
+ExecStart=/usr/bin/ovos-core
+
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=ovos.service
