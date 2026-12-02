@@ -9,6 +9,9 @@ Before=getty-pre.target
 PartOf=ovos.service
 
 [Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=60s
 User=ovos
 Group=ovos
 SupplementaryGroups=ovos-locks

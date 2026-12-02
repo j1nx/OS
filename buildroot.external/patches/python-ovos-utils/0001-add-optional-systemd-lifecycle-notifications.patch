@@ -1,0 +1,435 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenVoiceOS OS downstream
+Date: Mon, 30 Nov 2026 19:33:00 +0100
+Subject: [PATCH] add optional systemd lifecycle notifications
+
+Add a standard-library SystemdNotifier helper that can send READY=1 and
+STOPPING=1 datagrams through systemd's NOTIFY_SOCKET. Keep ProcessStatus
+unchanged, enforce one-shot lifecycle transitions, and cover the behavior
+with unit tests and documentation.
+
+---
+diff --git a/README.md b/README.md
+index b9c395c..f30219f 100644
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,29 @@ bus.on("recognizer_loop:utterance", on_utterance)
+ bus.emit(FakeMessage("recognizer_loop:utterance", {"utterances": ["hello"]}))
+ ```
+
++## Optional systemd integration
++
++`ovos_utils.systemd.SystemdNotifier` provides optional lifecycle notifications to
++the systemd service manager. It sends `READY=1` when the application explicitly
++reports readiness and `STOPPING=1` for an orderly shutdown. The notifier reads
++`NOTIFY_SOCKET` by default and requires no additional Python dependency.
++
++```python
++from ovos_utils.systemd import SystemdNotifier
++
++notifier = SystemdNotifier()
++
++# Call only after the service has completed its own readiness checks.
++notifier.notify_ready()
++
++# Call for an orderly shutdown, before performing shutdown cleanup.
++notifier.notify_stopping()
++```
++
++When `NOTIFY_SOCKET` is absent, no datagrams are sent; the notifier still tracks
++its local lifecycle state. See [Process Utilities](docs/process-utils.md#systemdnotifier)
++for the state rules and error-handling behavior.
++
+ See [docs/index.md](docs/index.md) for the full module overview, with links to
+ detailed pages on logging, process utilities, `FakeBus`, event handling, and the opt-in performance metrics ([docs/metrics.md](docs/metrics.md)).
+ See [docs/prerelease-quirks.md](docs/prerelease-quirks.md) for what changed
+diff --git a/docs/index.md b/docs/index.md
+index 0896714..4723da3 100644
+--- a/docs/index.md
++++ b/docs/index.md
+@@ -1,7 +1,7 @@
+
+ # ovos-utils
+
+-Shared utility library used by all OVOS components. Provides logging, process lifecycle management, a testing-friendly fake message bus, event scheduling, file utilities, network checks, audio playback, and XDG path helpers.
++Shared utility library used by all OVOS components. Provides logging, process lifecycle management, optional systemd service-manager notifications, a testing-friendly fake message bus, event scheduling, file utilities, network checks, audio playback, and XDG path helpers.
+
+ ---
+
+@@ -11,6 +11,7 @@ Shared utility library used by all OVOS components. Provides logging, process li
+ |---|---|
+ | `ovos_utils.metrics` / `ovos_utils.prometheus` | `LatencyHistogram`, Prometheus text rendering, opt-in `/metrics` endpoint, plugin collectors (see `metrics.md`) |
+ | `ovos_utils.log` | `LOG` — OVOS-wide logging class with optional file rotation |
++| `ovos_utils.systemd` | Optional `READY=1` and `STOPPING=1` notifications through systemd's `NOTIFY_SOCKET` |
+ | `ovos_utils.process_utils` | `ProcessStatus`, `RuntimeRequirements`, `PIDLock`, `MonotonicEvent` |
+ | `ovos_utils.fakebus` | `FakeBus`, `AsyncFakeBus`, `FakeMessage` — in-process bus for testing without a live WebSocket |
+ | `ovos_utils.events` | `EventContainer`, `EventSchedulerInterface`, handler wrappers |
+@@ -51,6 +52,7 @@ pip install ovos-utils
+
+ | Variable | Used by | Description |
+ |---|---|---|
++| `NOTIFY_SOCKET` | `SystemdNotifier` | Unix-domain datagram socket provided by systemd for service-manager notifications; optional |
+ | `OVOS_DEFAULT_LOG_NAME` | `LOG` | Default logger name (default: `OVOS`) |
+ | `OVOS_DEFAULT_LOG_LEVEL` | `LOG` | Default log level (default: `INFO`) |
+ | `OVOS_CONFIG_BASE_FOLDER` | `LOG`, `PIDLock` | XDG base folder name (default: `mycroft`) |
+@@ -59,8 +61,9 @@ pip install ovos-utils
+
+ ## Further Reading
+
++- [Systemd Notifications](process-utils.md#systemdnotifier) — optional service-manager lifecycle notifications
+ - [Logging](log.md) — `LOG`, `init_service_logger()`, `log_deprecation()`, `deprecated` decorator
+-- [Process Utilities](process-utils.md) — `ProcessStatus`, `RuntimeRequirements`, `PIDLock`, `MonotonicEvent`
++- [Process Utilities](process-utils.md) — `ProcessStatus`, `SystemdNotifier`, `RuntimeRequirements`, `PIDLock`, `MonotonicEvent`
+ - [FakeBus](fakebus.md) — `FakeBus`, `AsyncFakeBus`, `FakeMessage` — in-process message bus for testing
+ - [Events](events.md) — `EventContainer`, `EventSchedulerInterface`, handler wrappers
+ - [Utilities](utilities.md) — file, network, sound, threading, XDG helpers
+diff --git a/docs/prerelease-quirks.md b/docs/prerelease-quirks.md
+index 189a4cc..8bf9605 100644
+--- a/docs/prerelease-quirks.md
++++ b/docs/prerelease-quirks.md
+@@ -5,6 +5,18 @@ This page tracks user-visible behavior changes since the last stable release,
+ list spans `0.9.0a1` through the current HEAD. Newest first. This file resets
+ to empty at the next stable release.
+
++## 0.16.0a1 — optional systemd lifecycle notifications
++
++`ovos_utils.systemd.SystemdNotifier` can send `READY=1` and `STOPPING=1` to
++systemd through the optional `NOTIFY_SOCKET` environment variable. It uses
++the Python standard library and has no effect on the system-manager boundary
++when the variable is absent. Its local lifecycle state is one-way: `READY`
++can be reported once, and `ERROR` and `STOPPING` are mutually exclusive
++terminal states. `mark_error()` does not send an error notification or end the
++process; service entry points remain responsible for handling failures and
++returning an appropriate exit status. The new helper is separate from
++`ProcessStatus`, whose behavior is unchanged.
++
+ ## next alpha
+
+ - `ovos_utils.metrics` gains `LatencyHistogram` and the opt-in switch
+diff --git a/docs/process-utils.md b/docs/process-utils.md
+index fdefedd..bb861d3 100644
+--- a/docs/process-utils.md
++++ b/docs/process-utils.md
+@@ -98,6 +98,56 @@ Named tuple with optional fields: `on_started`, `on_alive`, `on_ready`, `on_erro
+
+ ---
+
++## `SystemdNotifier`
++
++**Module:** `ovos_utils.systemd`
++
++Optional helper for sending lifecycle notifications to the systemd service
++manager over the Unix-domain datagram socket named by `NOTIFY_SOCKET`. It uses
++only the Python standard library and does not change or replace `ProcessStatus`
++or OVOS message-bus lifecycle events.
++
++```python
++from ovos_utils.systemd import SystemdNotifier
++
++notifier = SystemdNotifier()
++
++# Report readiness only after the application has completed its own
++# service-specific readiness checks.
++notifier.notify_ready()
++
++# On an orderly shutdown, notify systemd before running shutdown cleanup.
++notifier.notify_stopping()
++```
++
++### Lifecycle methods
++
++| Method | Effect | Accepted state |
++|---|---|---|
++| `notify_ready()` | Sends `READY=1` | Once, from the initial state |
++| `mark_error()` | Marks a terminal local error; sends no datagram | From the initial or ready state |
++| `notify_stopping()` | Sends `STOPPING=1` | Once, from the initial or ready state |
++
++`ERROR` and `STOPPING` are mutually exclusive terminal states. A late or
++repeated transition returns `False` and sends no additional notification;
++an accepted transition returns `True`. In particular, after `mark_error()`,
++neither `READY=1` nor `STOPPING=1` can be sent. `notify_stopping()` is also
++valid before `notify_ready()` when the process receives an orderly shutdown
++signal during startup.
++
++If `NOTIFY_SOCKET` is absent, the notifier remains usable but sends no
++datagrams; its local lifecycle state is still enforced. Filesystem socket
++paths and systemd's `@` notation for abstract sockets are supported.
++
++Socket errors are propagated to the caller. A failed send does not consume
++the transition, so the caller can handle the exception and decide whether to
++retry or fail startup/shutdown. `mark_error()` only records local lifecycle
++state: it does not notify systemd of an error or terminate the process. The
++service entry point remains responsible for error propagation, cleanup, and
++the process exit status.
++
++---
++
+ ## `MonotonicEvent`
+
+ A `threading.Event` subclass with a timeout implementation based on `time.monotonic` to avoid being affected by system clock changes.
+diff --git a/ovos_utils/systemd.py b/ovos_utils/systemd.py
+new file mode 100644
+index 0000000..ea21929
+--- /dev/null
++++ b/ovos_utils/systemd.py
+@@ -0,0 +1,112 @@
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#    http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""Optional notifications to the systemd service manager."""
++
++import os
++import socket
++from enum import Enum, auto
++from threading import Lock
++from typing import Optional
++
++
++class _LifecycleState(Enum):
++    STARTING = auto()
++    READY = auto()
++    ERROR = auto()
++    STOPPING = auto()
++
++
++def _normalize_notify_socket(notify_socket: str) -> str:
++    """Convert systemd's abstract-socket notation to a Python address."""
++    if notify_socket.startswith("@"):
++        return "\0" + notify_socket[1:]
++    if notify_socket.startswith("/"):
++        return notify_socket
++    raise ValueError(
++        "NOTIFY_SOCKET must be a filesystem path or an abstract socket name"
++    )
++
++
++class SystemdNotifier:
++    """Send one-shot READY and STOPPING notifications to systemd.
++
++    The notifier is optional: without ``NOTIFY_SOCKET`` lifecycle methods
++    still enforce the local state transitions, but no datagrams are sent.
++    Instantiate one notifier per service process.
++
++    ``notify_ready()`` and ``notify_stopping()`` return ``True`` when their
++    lifecycle transition is accepted, and ``False`` for duplicate or late
++    calls. ``mark_error()`` marks a terminal error state without sending a
++    systemd notification. Socket errors are allowed to propagate; a failed
++    send does not consume the corresponding transition, so the caller may
++    handle the error and retry.
++    """
++
++    def __init__(self, notify_socket: Optional[str] = None) -> None:
++        self._notify_socket = (
++            os.environ.get("NOTIFY_SOCKET")
++            if notify_socket is None
++            else notify_socket
++        )
++        self._state = _LifecycleState.STARTING
++        self._lock = Lock()
++
++    @property
++    def enabled(self) -> bool:
++        """Whether a systemd notification socket was configured."""
++        return bool(self._notify_socket)
++
++    def _send(self, message: str) -> None:
++        if not self._notify_socket:
++            return
++
++        address = _normalize_notify_socket(self._notify_socket)
++        payload = message.encode("utf-8")
++
++        # sd_notify sends one datagram to the AF_UNIX socket in NOTIFY_SOCKET.
++        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify_socket:
++            sent = notify_socket.sendto(payload, address)
++
++        if sent != len(payload):
++            raise OSError(
++                f"incomplete systemd notification: sent {sent} of {len(payload)} bytes"
++            )
++
++    def notify_ready(self) -> bool:
++        """Send ``READY=1`` once, unless a terminal state was already reached."""
++        with self._lock:
++            if self._state is not _LifecycleState.STARTING:
++                return False
++
++            self._send("READY=1")
++            self._state = _LifecycleState.READY
++            return True
++
++    def mark_error(self) -> bool:
++        """Mark the service failed; do not emit ``STOPPING=1`` afterwards."""
++        with self._lock:
++            if self._state in (_LifecycleState.ERROR, _LifecycleState.STOPPING):
++                return False
++
++            self._state = _LifecycleState.ERROR
++            return True
++
++    def notify_stopping(self) -> bool:
++        """Send ``STOPPING=1`` once for an orderly shutdown."""
++        with self._lock:
++            if self._state in (_LifecycleState.ERROR, _LifecycleState.STOPPING):
++                return False
++
++            self._send("STOPPING=1")
++            self._state = _LifecycleState.STOPPING
++            return True
+diff --git a/test/unittests/test_systemd.py b/test/unittests/test_systemd.py
+new file mode 100644
+index 0000000..1d2de3c
+--- /dev/null
++++ b/test/unittests/test_systemd.py
+@@ -0,0 +1,142 @@
++import os
++import socket
++import sys
++import uuid
++from pathlib import Path
++from unittest.mock import patch
++
++import pytest
++
++from ovos_utils.systemd import SystemdNotifier, _normalize_notify_socket
++
++
++def _create_notify_socket(path: Path) -> socket.socket:
++    """Create a local Unix datagram socket for observing notifications."""
++    notify_socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
++    notify_socket.bind(str(path))
++    notify_socket.settimeout(0.1)
++    return notify_socket
++
++
++def _assert_no_datagram(notify_socket: socket.socket) -> None:
++    """Assert that no notification datagram is waiting to be received."""
++    with pytest.raises(socket.timeout):
++        notify_socket.recv(64)
++
++
++def test_notify_ready_sends_one_datagram(tmp_path: Path) -> None:
++    """Send READY=1 once and ignore subsequent readiness calls."""
++    path = tmp_path / "notify.sock"
++    receiver = _create_notify_socket(path)
++    try:
++        with patch.dict(os.environ, {"NOTIFY_SOCKET": str(path)}):
++            notifier = SystemdNotifier()
++            assert notifier.enabled
++            assert notifier.notify_ready()
++            assert receiver.recv(64) == b"READY=1"
++            assert not notifier.notify_ready()
++            _assert_no_datagram(receiver)
++    finally:
++        receiver.close()
++
++
++def test_notify_stopping_sends_once_and_is_terminal(tmp_path: Path) -> None:
++    """Send STOPPING=1 once and prevent later lifecycle transitions."""
++    path = tmp_path / "notify.sock"
++    receiver = _create_notify_socket(path)
++    try:
++        with patch.dict(os.environ, {"NOTIFY_SOCKET": str(path)}):
++            notifier = SystemdNotifier()
++            assert notifier.notify_stopping()
++            assert receiver.recv(64) == b"STOPPING=1"
++            assert not notifier.notify_stopping()
++            assert not notifier.mark_error()
++            assert not notifier.notify_ready()
++            _assert_no_datagram(receiver)
++    finally:
++        receiver.close()
++
++
++def test_error_before_ready_suppresses_late_notifications(tmp_path: Path) -> None:
++    """A startup failure must suppress READY and STOPPING datagrams."""
++    path = tmp_path / "notify.sock"
++    receiver = _create_notify_socket(path)
++    try:
++        with patch.dict(os.environ, {"NOTIFY_SOCKET": str(path)}):
++            notifier = SystemdNotifier()
++            assert notifier.mark_error()
++            assert not notifier.notify_ready()
++            assert not notifier.notify_stopping()
++            _assert_no_datagram(receiver)
++    finally:
++        receiver.close()
++
++
++def test_error_after_ready_suppresses_stopping(tmp_path: Path) -> None:
++    """A fatal error after readiness must not emit STOPPING=1."""
++    path = tmp_path / "notify.sock"
++    receiver = _create_notify_socket(path)
++    try:
++        with patch.dict(os.environ, {"NOTIFY_SOCKET": str(path)}):
++            notifier = SystemdNotifier()
++            assert notifier.notify_ready()
++            assert receiver.recv(64) == b"READY=1"
++            assert notifier.mark_error()
++            assert not notifier.notify_stopping()
++            _assert_no_datagram(receiver)
++    finally:
++        receiver.close()
++
++
++def test_missing_notify_socket_is_a_noop_but_tracks_state() -> None:
++    """Track accepted lifecycle transitions when systemd is not present."""
++    with patch.dict(os.environ, {}, clear=True):
++        notifier = SystemdNotifier()
++        assert not notifier.enabled
++        assert notifier.notify_ready()
++        assert not notifier.notify_ready()
++        assert notifier.notify_stopping()
++        assert not notifier.mark_error()
++
++
++def test_abstract_socket_address_is_normalized() -> None:
++    """Translate systemd's @ notation to a Linux abstract socket address."""
++    assert _normalize_notify_socket("@ovos-utils-test") == "\0ovos-utils-test"
++
++
++def test_filesystem_socket_address_is_unchanged(tmp_path: Path) -> None:
++    """Keep filesystem socket paths unchanged when normalizing addresses."""
++    path = str(tmp_path / "notify.sock")
++    assert _normalize_notify_socket(path) == path
++
++
++@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux abstract sockets are required")
++def test_abstract_socket_sends_notification() -> None:
++    """Send READY=1 successfully through a Linux abstract Unix socket."""
++    address = f"\0ovos-utils-test-{uuid.uuid4().hex}"
++    receiver = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
++    receiver.bind(address)
++    receiver.settimeout(0.1)
++    try:
++        with patch.dict(os.environ, {"NOTIFY_SOCKET": "@" + address[1:]}):
++            notifier = SystemdNotifier()
++            assert notifier.notify_ready()
++            assert receiver.recv(64) == b"READY=1"
++    finally:
++        receiver.close()
++
++
++def test_failed_send_does_not_consume_ready_transition(tmp_path: Path) -> None:
++    """Allow READY to be retried after the configured socket is unavailable."""
++    path = tmp_path / "notify.sock"
++    with patch.dict(os.environ, {"NOTIFY_SOCKET": str(path)}):
++        notifier = SystemdNotifier()
++        with pytest.raises(OSError):
++            notifier.notify_ready()
++
++        receiver = _create_notify_socket(path)
++        try:
++            assert notifier.notify_ready()
++            assert receiver.recv(64) == b"READY=1"
++        finally:
++            receiver.close()

@@ -1,0 +1,239 @@
+From: OpenVoiceOS <dev@openvoiceos.org>
+Subject: [PATCH] add systemd lifecycle notifications to messagebus
+
+Integrate the optional ovos-utils SystemdNotifier into the MessageBus service.
+Report READY only after the Tornado IOLoop processes its startup callback,
+and report STOPPING on an orderly signal-driven shutdown.
+
+diff --git a/ovos_messagebus/__main__.py b/ovos_messagebus/__main__.py
+index bb67bbf..d2e282c 100644
+--- a/ovos_messagebus/__main__.py
++++ b/ovos_messagebus/__main__.py
+@@ -21,24 +21,50 @@ systems to integrate with the Mycroft system.
+ 
+ import asyncio
+ import os
++import signal
+ 
+ from ovos_config.config import Configuration
+-from ovos_utils import create_daemon, wait_for_exit_signal
+ from ovos_messagebus.load_config import load_message_bus_config
+ from ovos_utils.log import LOG, init_service_logger
+ from ovos_utils.process_utils import reset_sigint_handler
+ from ovos_utils.xdg_utils import xdg_data_home
++
++try:
++    from ovos_utils.systemd import SystemdNotifier
++except ImportError as e:
++    # Keep ovos-messagebus usable with older ovos-utils installations when it
++    # is not running under a systemd unit configured for Type=notify.
++    SystemdNotifier = None
++    _SYSTEMD_NOTIFIER_IMPORT_ERROR = e
++else:
++    _SYSTEMD_NOTIFIER_IMPORT_ERROR = None
+ from tornado import web, ioloop
+ 
+ from ovos_messagebus.event_handler import MessageBusEventHandler
+ 
+ 
++_NOTIFIER_UNSET = object()
++
++
++def _create_systemd_notifier():
++    """Create the optional notifier, requiring it when systemd asks for it."""
++    if SystemdNotifier is None:
++        if os.environ.get("NOTIFY_SOCKET"):
++            raise RuntimeError(
++                "NOTIFY_SOCKET is set but the installed ovos-utils does not "
++                "provide ovos_utils.systemd.SystemdNotifier; upgrade ovos-utils "
++                "before using a systemd Type=notify unit"
++            ) from _SYSTEMD_NOTIFIER_IMPORT_ERROR
++        return None
++    return SystemdNotifier()
++
++
+ def on_ready():
+     LOG.info('Message bus service started!')
+ 
+ 
+ def on_error(e='Unknown'):
+-    LOG.info('Message bus failed to start ({})'.format(repr(e)))
++    LOG.error('Message bus service failed ({})'.format(repr(e)))
+ 
+ 
+ def on_stopping():
+@@ -93,31 +119,154 @@ def _get_ssl_options():
+     return {"certfile": cert_file, "keyfile": key_file}
+ 
+ 
+-def _run_bus(config):
+-    # Create and set an explicit asyncio event loop for this thread. tornado's
+-    # IOLoop relies on there being a current asyncio loop, and asyncio no
+-    # longer creates one implicitly via get_event_loop() on newer versions.
+-    loop = asyncio.new_event_loop()
+-    asyncio.set_event_loop(loop)
+-    routes = [(config.route, MessageBusEventHandler)]
+-    application = web.Application(routes)
+-    if config.ssl:
+-        ssl_options = _get_ssl_options()
+-        application.listen(config.port, config.host, ssl_options=ssl_options)
+-    else:
+-        application.listen(config.port, config.host)
+-    ioloop.IOLoop.current().start()
++def _run_bus(config, notifier=_NOTIFIER_UNSET, ready_hook=on_ready,
++             stopping_hook=on_stopping):
++    """Run the Tornado server in the service's main thread.
++
++    ``Application.listen`` binds the listening socket synchronously. Readiness
++    is reported only from a callback executed by the running IOLoop, which
++    proves that the loop has started processing callbacks after the listener
++    has been created.
++    """
++    if notifier is _NOTIFIER_UNSET:
++        notifier = _create_systemd_notifier()
++
++    asyncio_loop = asyncio.new_event_loop()
++    asyncio.set_event_loop(asyncio_loop)
++    tornado_loop = ioloop.IOLoop.current()
++
++    server = None
++    server_stopped = False
++    shutdown_requested = False
++    shutdown_complete = False
++    startup_error = None
++    previous_signal_handlers = {}
++
++    def _stop_server():
++        nonlocal server_stopped
++        if server is None or server_stopped:
++            return
++        server_stopped = True
++        try:
++            server.stop()
++        except Exception:
++            LOG.exception('Failed to sto the message bus listener cleanly')
++
++    def _shutdown():
++        nonlocal shutdown_complete
++        if shutdown_complete:
++            return
++
++        shutdown_complete = True
++        if notifier is not None:
++            try:
++                notifier.notify_stopping()
++            except Exception:
++                # systemd has already requested process termination. A failed
++                # STOPPING notification must not prevent the server from closing.
++                LOG.exception('Failed to send systemd STOPPING notification')
+ 
++        try:
++            stopping_hook()
++        except Exception:
++            LOG.exception('Message bus stopping hook failed')
++        finally:
++            _stop_server()
++            tornado_loop.stop()
+ 
+-def main(ready_hook=on_ready, error_hook=on_error, stopping_hook=on_stopping):
++    def _handle_signal(signum, frame):
++        nonlocal shutdown_requested
++        shutdown_requested = True
++        try:
++            # The Python signal handler only sets state and schedules work;
++            # all Tornado and notifier operations run on the event-loop thread.
++            asyncio_loop.call_soon_threadsafe(_shutdown)
++        except RuntimeError:
++            LOG.exception('Unable to schedule message bus shutdown')
++
++    def _announce_ready():
++        nonlocal startup_error
++        if shutdown_requested:
++            return
++
++        try:
++            if notifier is not None and not notifier.notify_ready():
++                raise RuntimeError(
++                    'Message bus readiness notification was rejected by the '
++                    'systemd notifier state machine'
++                )
++            ready_hook()
++        except Exception as e:
++            startup_error = e
++            _stop_server()
++            tornado_loop.stop()
++
++    try:
++        # The service entry point runs in the main thread. Install both
++        # handlers before binding so SIGTERM during startup cannot race with
++        # the READY callback. The flag is set synchronously by signal.signal.
++        for signum in (signal.SIGINT, signal.SIGTERM):
++            previous_signal_handlers[signum] = signal.getsignal(signum)
++            signal.signal(signum, _handle_signal)
++
++        routes = [(config.route, MessageBusEventHandler)]
++        application = web.Application(routes)
++        if config.ssl:
++            ssl_options = _get_ssl_options()
++            server = application.listen(
++                config.port, config.host, ssl_options=ssl_options
++            )
++        else:
++            server = application.listen(config.port, config.host)
++
++        # add_callback queues this after the listener has bound. It can only
++        # run once IOLoop.start() is actively processing callbacks.
++        tornado_loop.add_callback(_announce_ready)
++        tornado_loop.start()
++
++        if startup_error is not None:
++            raise startup_error
++        if not shutdown_complete:
++            raise RuntimeError(
++                'Message bus IOLoop exited unexpectedly without a shutdown signal'
++            )
++    finally:
++        _stop_server()
++        try:
++            tornado_loop.close(all_fds=True)
++        except Exception:
++            LOG.exception('Failed to close the message bus IOLoop cleanly')
++        asyncio.set_event_loop(None)
++        for signum, previous_handler in previous_signal_handlers.items():
++            signal.signal(signum, previous_handler)
++
++
++def main(ready_hook=on_ready, error_hook=on_error,
++         stopping_hook=on_stopping):
+     reset_sigint_handler()
+     init_service_logger("bus")
+     LOG.info('Starting message bus service...')
+-    config = load_message_bus_config()
+-    create_daemon(_run_bus, args=(config,))
+-    ready_hook()
+-    wait_for_exit_signal()
+-    stopping_hook()
++
++    notifier = None
++    try:
++        notifier = _create_systemd_notifier()
++        config = load_message_bus_config()
++        _run_bus(
++            config,
++            notifier=notifier,
++            ready_hook=ready_hook,
++            stopping_hook=stopping_hook,
++        )
++    except BaseException as e:
++        # ERROR is local terminal state only. In particular, do not report
++        # STOPPING after a fatal startup or runtime failure.
++        if notifier is not None:
++            notifier.mark_error()
++        try:
++            error_hook(e)
++        except Exception:
++            LOG.exception('Message bus error hook failed')
++        raise
+ 
+ 
+ if __name__ == "__main__":
