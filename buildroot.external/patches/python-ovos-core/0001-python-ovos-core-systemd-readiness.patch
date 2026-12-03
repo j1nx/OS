@@ -1,0 +1,595 @@
+diff --git a/ovos_core/__main__.py b/ovos_core/__main__.py
+index 142e16f..a61c5d0 100644
+--- a/ovos_core/__main__.py
++++ b/ovos_core/__main__.py
+@@ -20,4 +20,8 @@ The executable gets added to the bin directory when installed
+ 
++import os
++import signal
++import threading
++import time
++
+ from ovos_bus_client import MessageBusClient
+-from ovos_utils import wait_for_exit_signal
+ from ovos_utils.log import LOG, init_service_logger
+@@ -28,2 +32,36 @@ from ovos_core.skill_manager import SkillManager, on_error, on_stopping, on_read
+ 
++try:
++    from ovos_utils.systemd import SystemdNotifier
++except ImportError as e:
++    # Keep direct launches compatible with older ovos-utils installations.
++    # A Type=notify unit must not silently run without a notifier.
++    SystemdNotifier = None
++    _SYSTEMD_NOTIFIER_IMPORT_ERROR = e
++else:
++    _SYSTEMD_NOTIFIER_IMPORT_ERROR = None
++
++
++CORE_BUS_CONNECT_TIMEOUT = 60.0
++
++
++def _create_systemd_notifier():
++    """Create the optional notifier, requiring it when systemd asks for it."""
++    if SystemdNotifier is None:
++        if os.environ.get("NOTIFY_SOCKET"):
++            raise RuntimeError(
++                "NOTIFY_SOCKET is set but the installed ovos-utils does not "
++                "provide ovos_utils.systemd.SystemdNotifier; upgrade ovos-utils "
++                "before using a systemd Type=notify unit"
++            ) from _SYSTEMD_NOTIFIER_IMPORT_ERROR
++        return None
++    return SystemdNotifier()
++
++
++def _wait_for_signal_or_worker(exit_event, worker_finished):
++    """Wait for termination while detecting an unexpected SkillManager exit."""
++    while not exit_event.wait(0.1):
++        if worker_finished.is_set():
++            return False
++    return True
++
+ 
+@@ -36,36 +74,190 @@ def main(alive_hook=on_alive, started_hook=on_started, ready_hook=on_ready,
+          enable_event_scheduler=True):
+-    """Create a thread that monitors the loaded skills, looking for updates
++    """Run OVOS Core and report readiness after the SkillManager is ready."""
++    notifier = None
++    metrics_server = None
++    bus = None
++    bus_thread = None
++    skill_manager = None
++    exit_event = threading.Event()
++    ready_event = threading.Event()
++    worker_finished = threading.Event()
++    worker_exception = []
++    error_reported = threading.Event()
++    error_lock = threading.Lock()
++    previous_signal_handlers = {}
++
++    def _report_error(error):
++        # ProcessStatus and main-thread exception handling can observe the same
++        # startup failure. Report the terminal transition and callback once.
++        with error_lock:
++            if error_reported.is_set():
++                return
++            error_reported.set()
++
++        if notifier is not None:
++            try:
++                notifier.mark_error()
++            except Exception:
++                LOG.exception("Failed to mark the systemd notifier as errored")
++        try:
++            error_hook(str(error))
++        except Exception:
++            LOG.exception("Core error hook failed")
+ 
+-    Returns:
+-        SkillManager instance or None if it couldn't be initialized
+-    """
+-    init_service_logger("skills")
++    def _report_ready():
++        # SkillManager invokes this only after IntentService is ready, the
++        # configured initial skill-loading pass is complete, and initialized
++        # has been emitted on the message bus.
++        ready_hook()
++        if notifier is not None and not notifier.notify_ready():
++            raise RuntimeError(
++                "Core readiness notification was rejected by the systemd notifier state machine"
++            )
++        ready_event.set()
+ 
+-    # Opt-in scrape endpoint for the runtime stage histograms; a no-op
+-    # unless OVOS_METRICS_ENABLED is set (see ovos_utils.prometheus).
+-    metrics_server = start_metrics_server([("core", performance_histograms)])
++    def _report_stopping():
++        # ERROR and STOPPING are mutually exclusive terminal transitions.
++        if not error_reported.is_set() and notifier is not None:
++            try:
++                notifier.notify_stopping()
++            except Exception:
++                # A failed STOPPING notification must not prevent cleanup.
++                LOG.exception("Failed to send systemd STOPPING notification")
++        try:
++            stopping_hook()
++        except Exception:
++            LOG.exception("Core stopping hook failed")
++
++    def _handle_signal(signum, frame):
++        # Keep the signal handler minimal; the main thread performs cleanup.
++        exit_event.set()
+ 
+     try:
+-        # Connect this process to the OpenVoiceOS message bus
++        # Install handlers before startup waits so SIGTERM during startup is
++        # handled as an orderly stop instead of an abrupt process termination.
++        for signum in (signal.SIGTERM, signal.SIGINT):
++            previous_signal_handlers[signum] = signal.getsignal(signum)
++            signal.signal(signum, _handle_signal)
++
++        notifier = _create_systemd_notifier()
++        init_service_logger("skills")
++
++        # Opt-in scrape endpoint for the runtime stage histograms; a no-op
++        # unless OVOS_METRICS_ENABLED is set (see ovos_utils.prometheus).
++        metrics_server = start_metrics_server([("core", performance_histograms)])
++
++        # Connect this process to the OpenVoiceOS message bus. Do not wait
++        # forever: under Type=notify a failed connection must become a process
++        # failure rather than leave systemd waiting for READY indefinitely.
+         bus = MessageBusClient()
+         bus_thread = bus.run_in_thread()
+-        bus.connected_event.wait()
++        bus_deadline = time.monotonic() + CORE_BUS_CONNECT_TIMEOUT
++        while not bus.connected_event.wait(timeout=0.1):
++            if exit_event.is_set():
++                break
++            if time.monotonic() >= bus_deadline:
++                raise TimeoutError(
++                    "MessageBus connection was not established within "
++                    f"{CORE_BUS_CONNECT_TIMEOUT:g} seconds"
++                )
++
++        if exit_event.is_set():
++            # Core has not created a SkillManager yet, so report the orderly
++            # startup cancellation directly through the lifecycle hooks.
++            _report_stopping()
++        else:
++            skill_manager = SkillManager(bus, watchdog,
++                                         enable_file_watcher=enable_file_watcher,
++                                         enable_skill_api=enable_skill_api,
++                                         enable_intent_service=enable_intent_service,
++                                         enable_installer=enable_installer,
++                                         enable_event_scheduler=enable_event_scheduler,
++                                         alive_hook=alive_hook,
++                                         started_hook=started_hook,
++                                         stopping_hook=_report_stopping,
++                                         ready_hook=_report_ready,
++                                         error_hook=_report_error)
++
++            # SkillManager is a Thread. Its startup exceptions otherwise stay
++            # confined to that thread while main waits for a signal. Capture the
++            # original exception and traceback, report ProcessStatus.ERROR, and
++            # re-raise on the main thread so systemd sees a non-zero exit.
++            manager_run = skill_manager.run
++
++            def _monitored_skill_manager_run():
++                try:
++                    manager_run()
++                except BaseException as error:
++                    if not exit_event.is_set():
++                        worker_exception.append((error, error.__traceback__))
++                        try:
++                            skill_manager.status.set_error(str(error))
++                        except Exception:
++                            LOG.exception("Failed to report SkillManager worker error")
++                    else:
++                        LOG.debug("SkillManager exited during requested shutdown")
++                else:
++                    if not exit_event.is_set():
++                        error = RuntimeError("SkillManager exited unexpectedly")
++                        worker_exception.append((error, error.__traceback__))
++                        try:
++                            skill_manager.status.set_error(str(error))
++                        except Exception:
++                            LOG.exception("Failed to report unexpected SkillManager exit")
++                finally:
++                    worker_finished.set()
++
++            # Thread.start() dispatches through self.run(); wrapping this
++            # instance retains the upstream SkillManager API and implementation.
++            skill_manager.run = _monitored_skill_manager_run
++            skill_manager.start()
++
++            # SkillManager's READY callback is the startup barrier. A failed
++            # worker wakes this wait and its original exception is propagated.
++            while not ready_event.wait(0.1):
++                if exit_event.is_set():
++                    break
++                if worker_finished.is_set():
++                    if worker_exception:
++                        error, traceback = worker_exception[0]
++                        raise error.with_traceback(traceback)
++                    raise RuntimeError("SkillManager exited before reporting readiness")
+ 
+-        skill_manager = SkillManager(bus, watchdog,
+-                                     enable_file_watcher=enable_file_watcher,
+-                                     enable_skill_api=enable_skill_api,
+-                                     enable_intent_service=enable_intent_service,
+-                                     enable_installer=enable_installer,
+-                                     enable_event_scheduler=enable_event_scheduler,
+-                                     alive_hook=alive_hook,
+-                                     started_hook=started_hook,
+-                                     stopping_hook=stopping_hook,
+-                                     ready_hook=ready_hook,
+-                                     error_hook=error_hook)
++            if ready_event.is_set():
++                if not _wait_for_signal_or_worker(exit_event, worker_finished):
++                    if worker_exception:
++                        error, traceback = worker_exception[0]
++                        raise error.with_traceback(traceback)
++                    raise RuntimeError("SkillManager exited unexpectedly after readiness")
+ 
+-        skill_manager.start()
++            # On an orderly signal, the normal shutdown transition reports
++            # STOPPING before SkillManager begins its cleanup. Fatal errors
++            # use the separate cleanup path below without changing ERROR.
++            if exit_event.is_set() and not error_reported.is_set():
++                skill_manager.shutdown()
++                if skill_manager.ident is not None:
++                    skill_manager.join(timeout=3)
+ 
+-        wait_for_exit_signal()
++    except BaseException as error:
++        _report_error(error)
++        # A fatal SkillManager error must still run resource cleanup, but must
++        # not change ProcessStatus from ERROR to STOPPING or send STOPPING=1.
++        if skill_manager is not None:
++            try:
++                skill_manager.shutdown(report_stopping=False)
++            except Exception:
++                LOG.exception("Core SkillManager error cleanup failed")
++            if skill_manager.ident is not None:
++                skill_manager.join(timeout=3)
+ 
+-        skill_manager.shutdown()
++        # The normal path closes the bus below. Startup/runtime failures skip
++        # that code, so release the receiver thread before propagating failure.
++        if bus is not None:
++            try:
++                bus.close()
++            except Exception:
++                LOG.exception("Failed to close Core message bus client after error")
++        if bus_thread is not None:
++            bus_thread.join(timeout=3)
++        raise
+     finally:
+@@ -79,3 +271,7 @@ def main(alive_hook=on_alive, started_hook=on_started, ready_hook=on_ready,
+         # endpoint is meant to survive. Safe with None (metrics disabled).
+-        stop_metrics_server(metrics_server)
++        try:
++            stop_metrics_server(metrics_server)
++        finally:
++            for signum, previous_handler in previous_signal_handlers.items():
++                signal.signal(signum, previous_handler)
+ 
+diff --git a/test/unittests/test_main.py b/test/unittests/test_main.py
+index 5f56a1b..2c4af03 100644
+--- a/test/unittests/test_main.py
++++ b/test/unittests/test_main.py
+@@ -8,2 +8,3 @@ alive to race against interpreter teardown and raise
+ import socket
++import threading
+ import time
+@@ -15,2 +16,23 @@ from ovos_bus_client import MessageBusClient
+ 
++class _FakeSkillManager(threading.Thread):
++    """Minimal threaded manager for the Core entry-point shutdown test."""
++
++    def __init__(self, bus, watchdog=None, **kwargs):
++        super().__init__(daemon=True)
++        self._ready_hook = kwargs["ready_hook"]
++        self._stopping_hook = kwargs["stopping_hook"]
++        self._stop_event = threading.Event()
++        self.shutdown_calls = 0
++
++    def run(self):
++        self._ready_hook()
++        self._stop_event.wait()
++
++    def shutdown(self, *, report_stopping=True):
++        self.shutdown_calls += 1
++        if report_stopping:
++            self._stopping_hook()
++        self._stop_event.set()
++
++
+ class TestMainShutdown(unittest.TestCase):
+@@ -18,3 +40,3 @@ class TestMainShutdown(unittest.TestCase):
+     @patch('ovos_core.__main__.init_service_logger')
+-    @patch('ovos_core.__main__.wait_for_exit_signal')
++    @patch('ovos_core.__main__._wait_for_signal_or_worker')
+     @patch('ovos_core.__main__.SkillManager')
+@@ -23,13 +45,7 @@ class TestMainShutdown(unittest.TestCase):
+                                                mock_wait, mock_init_logger):
+-        """After the exit signal arrives and the skill manager has been
+-        shut down, `main()` must close the bus's websocket connection and
+-        join the receiver thread so the background dispatch thread stops
+-        before the interpreter starts tearing down. Without this, the
+-        daemon thread spawned by `bus.run_in_thread()` keeps calling
+-        `emitter.emit()` -> `executor.submit()` and can lose the race with
+-        the executor/interpreter shutdown, raising `RuntimeError: cannot
+-        schedule new futures after shutdown` and hanging the process until
+-        SIGKILL. `bus.close()` alone is fire-and-forget and does not wait
+-        for the thread to exit, so `main()` must also join it with a
+-        bounded timeout.
++        """Core waits for SkillManager readiness and then shuts down cleanly.
++
++        The MessageBus receiver thread is closed and joined with a bounded
++        timeout before main() returns, so its websocket dispatch thread cannot
++        race against interpreter teardown.
+         """
+@@ -41,4 +57,14 @@ class TestMainShutdown(unittest.TestCase):
+         mock_bus_cls.return_value = mock_bus
+-        mock_manager = MagicMock()
+-        mock_manager_cls.return_value = mock_manager
++
++        managers = []
++
++        def create_manager(*args, **kwargs):
++            manager = _FakeSkillManager(*args, **kwargs)
++            managers.append(manager)
++            return manager
++
++        mock_manager_cls.side_effect = create_manager
++        mock_wait.side_effect = lambda exit_event, worker_finished: (
++            exit_event.set() or True
++        )
+ 
+@@ -46,10 +72,7 @@ class TestMainShutdown(unittest.TestCase):
+ 
+-        # shutdown must happen before the bus is closed, and both must
+-        # happen before main() returns
+-        mock_manager.shutdown.assert_called_once()
++        self.assertEqual(len(managers), 1)
++        self.assertEqual(managers[0].shutdown_calls, 1)
+         mock_bus.close.assert_called_once()
+ 
+-        # the receiver thread returned by `bus.run_in_thread()` must be
+-        # joined with a bounded timeout after `bus.close()`, so `main()`
+-        # doesn't block forever if the thread never stops
++        # The receiver thread must be joined with a bounded timeout after close.
+         mock_bus_thread.join.assert_called_once()
+diff --git a/test/unittests/test_systemd_readiness.py b/test/unittests/test_systemd_readiness.py
+new file mode 100644
+index 0000000..9224315
+--- /dev/null
++++ b/test/unittests/test_systemd_readiness.py
+@@ -0,0 +1,215 @@
++"""Tests for the Core systemd lifecycle boundary."""
++
++import os
++import threading
++import unittest
++from unittest.mock import MagicMock, patch
++
++from ovos_core.skill_manager import SkillManager
++
++
++class _FakeSkillManager(threading.Thread):
++    """Threaded test double with the upstream SkillManager callback contract."""
++
++    def __init__(self, bus, watchdog=None, **kwargs):
++        super().__init__(daemon=True)
++        self._ready_hook = kwargs["ready_hook"]
++        self._error_hook = kwargs["error_hook"]
++        self._stopping_hook = kwargs["stopping_hook"]
++        self._stop_event = threading.Event()
++        self.shutdown_calls = 0
++        self.status = MagicMock()
++        self.status.set_error.side_effect = self._error_hook
++
++    def run(self):
++        self._ready_hook()
++        self._stop_event.wait()
++
++    def shutdown(self, *, report_stopping=True):
++        self.shutdown_calls += 1
++        if report_stopping:
++            self._stopping_hook()
++        self._stop_event.set()
++
++
++class _FailingSkillManager(_FakeSkillManager):
++    instances = []
++
++    def __init__(self, *args, **kwargs):
++        super().__init__(*args, **kwargs)
++        type(self).instances.append(self)
++
++    def run(self):
++        raise RuntimeError("IntentService did not become ready")
++
++
++class _FailingAfterReadySkillManager(_FakeSkillManager):
++    instances = []
++
++    def __init__(self, *args, **kwargs):
++        super().__init__(*args, **kwargs)
++        type(self).instances.append(self)
++
++    def run(self):
++        self._ready_hook()
++        raise RuntimeError("SkillManager worker failed after READY")
++
++
++class TestCoreSystemdReadiness(unittest.TestCase):
++    def _patch_runtime(self, manager_class=_FakeSkillManager):
++        bus = MagicMock()
++        bus.connected_event = threading.Event()
++        bus.connected_event.set()
++        bus_thread = MagicMock()
++        bus.run_in_thread.return_value = bus_thread
++
++        notifier = MagicMock()
++        notifier.notify_ready.return_value = True
++        notifier.notify_stopping.return_value = True
++
++        patches = [
++            patch("ovos_core.__main__.init_service_logger"),
++            patch("ovos_core.__main__.start_metrics_server", return_value=object()),
++            patch("ovos_core.__main__.stop_metrics_server"),
++            patch("ovos_core.__main__.MessageBusClient", return_value=bus),
++            patch("ovos_core.__main__.SkillManager", side_effect=manager_class),
++            patch("ovos_core.__main__.SystemdNotifier", return_value=notifier),
++        ]
++        return patches, bus, bus_thread, notifier
++
++    def test_ready_waits_for_skill_manager_then_stops(self):
++        from ovos_core.__main__ import main
++
++        patches, bus, bus_thread, notifier = self._patch_runtime()
++
++        def request_stop(exit_event, worker_finished):
++            exit_event.set()
++            return True
++
++        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
++                patch("ovos_core.__main__._wait_for_signal_or_worker", side_effect=request_stop):
++            main()
++
++        notifier.notify_ready.assert_called_once_with()
++        notifier.notify_stopping.assert_called_once_with()
++        notifier.mark_error.assert_not_clled()
++        bus.close.assert_called_once_with()
++        bus_thread.join.assert_called_once_with(timeout=3)
++
++    def test_skill_manager_startup_exception_marks_error_and_exits_nonzero(self):
++        from ovos_core.__main__ import main
++
++        _FailingSkillManager.instances.clear()
++        patches, bus, bus_thread, notifier = self._patch_runtime(_FailingSkillManager)
++        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
++            with self.assertRaisesRegex(RuntimeError, "IntentService did not become ready"):
++                main()
++
++        self.assertEqual(_FailingSkillManager.instances[0].shutdown_calls, 1)
++        notifier.notify_ready.assert_not_called()
++        notifier.mark_error.assert_called_once_with()
++        notifier.notify_stopping.assert_not_called()
++        bus.close.assert_called_once_with()
++        bus_thread.join.assert_called_once_with(timeout=3)
++
++    def test_worker_failure_after_ready_does_not_send_stopping(self):
++        from ovos_core.__main__ import main
++
++        _FailingAfterReadySkillManager.instances.clear()
++        patches, bus, bus_thread, notifier = self._patch_runtime(_FailingAfterReadySkillManager)
++        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
++            with self.assertRaisesRegex(RuntimeError, "SkillManager worker failed after READY"):
++                main()
++
++        self.assertEqual(_FailingAfterReadySkillManager.instances[0].shutdown_calls, 1)
++        notifier.notify_ready.assert_called_once_with()
++        notifier.mark_error.assert_called_once_with()
++        notifier.notify_stopping.assert_not_called()
++        bus.close.assert_called_once_with()
++        bus_thread.join.assert_called_once_with(timeout=3)
++
++    def test_messagebus_connection_timeout_is_a_startup_error(self):
++        from ovos_core.__main__ import main
++
++        bus = MagicMock()
++        bus.connected_event = threading.Event()
++        bus_thread = MagicMock()
++        bus.run_in_thread.return_value = bus_thread
++        notifier = MagicMock()
++
++        with patch("ovos_core.__main__.init_service_logger"), \
++                patch("ovos_core.__main__.start_metrics_server", return_value=None), \
++                patch("ovos_core.__main__.stop_metrics_server"), \
++                patch("ovos_core.__main__.MessageBusClient", return_value=bus), \
++                patch("ovos_core.__main__.SystemdNotifier", return_value=notifier), \
++                patch("ovos_core.__main__.CORE_BUS_CONNECT_TIMEOUT", 0.01):
++            with self.assertRaisesRegex(TimeoutError, "MessageBus connection"):
++                main()
++
++        notifier.mark_error.assert_called_once_with()
++        notifier.notify_ready.assert_not_called()
++        notifier.notify_stopping.assert_not_called()
++        bus.close.assert_called_once_with()
++        bus_thread.join.assert_called_once_with(timeout=3)
++
++    def test_missing_notifier_is_rejected_only_under_systemd_notify(self):
++        from ovos_core.__main__ import main
++
++        with patch("ovos_core.__main__.init_service_logger"), \
++                patch("ovos_core.__main__.start_metrics_server", return_value=None), \
++                patch("ovos_core.__main__.stop_metrics_server"), \
++                patch("ovos_core.__main__.SystemdNotifier", None), \
++                patch.dict(os.environ, {"NOTIFY_SOCKET": "/run/systemd/notify"}), \
++                patch("ovos_core.__main__.MessageBusClient") as bus_class:
++            with self.assertRaisesRegex(RuntimeError, "does not provide"):
++                main()
++        bus_class.assert_not_called()
++
++    def test_missing_notifier_keeps_direct_launch_compatible(self):
++        from ovos_core.__main__ import main
++
++        patches, bus, bus_thread, _notifier = self._patch_runtime()
++        with patches[0], patches[1], patches[2], patches[3], patches[4], \
++                patch("ovos_core.__main__.SystemdNotifier", None), \
++                patch.dict(os.environ, {}, clear=False), \
++                patch("ovos_core.__main__._wait_for_signal_or_worker",
++                      side_effect=lambda exit_event, worker_finished: (exit_event.set() or True)):
++            os.environ.pop("NOTIFY_SOCKET", None)
++            main()
++
++        bus.close.assert_called_once_with()
++        bus_thread.join.assert_called_once_with(timeout=3)
++
++
++class TestSkillManagerShutdownStatus(unittest.TestCase):
++    @staticmethod
++    def _manager():
++        manager = SkillManager.__new__(SkillManager)
++        manager.status = MagicMock()
++        manager._stop_event = threading.Event()
++        manager.plugin_skills = {}
++        manager.intents = None
++        manager.osm = None
++        manager.event_scheduler = None
++        manager._settings_watchdog = None
++        return manager
++
++    def test_error_cleanup_does_not_transition_to_stopping(self):
++        manager = self._manager()
++
++        manager.shutdown(report_stopping=False)
++
++        manager.status.set_stopping.assert_not_called()
++        self.assertTrue(manager._stop_event.is_set())
++
++    def test_normal_shutdown_keeps_existing_stopping_transition(self):
++        manager = self._manager()
++
++        manager.shutdown()
++
++        manager.status.set_stopping.assert_called_once_with()
++        self.assertTrue(manager._stop_event.is_set())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/ovos_core/skill_manager.py b/ovos_core/skill_manager.py
+--- a/ovos_core/skill_manager.py
++++ b/ovos_core/skill_manager.py
+@@ -1461,4 +1461,5 @@
+-    def shutdown(self) -> None:
++    def shutdown(self, *, report_stopping: bool = True) -> None:
+         """Tell the manager to shutdown."""
+-        self.status.set_stopping()
++        if report_stopping:
++            self.status.set_stopping()
+         self._stop_event.set()
+

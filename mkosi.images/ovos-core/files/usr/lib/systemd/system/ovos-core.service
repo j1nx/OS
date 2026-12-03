@@ -13,6 +13,10 @@ PartOf=ovos.service
 PartOf=ovos-messagebus.service
 
 [Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=5min
+
 User=ovos
 Group=ovos
 SupplementaryGroups=ovos-locks
