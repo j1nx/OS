@@ -1,0 +1,13 @@
+config BR2_PACKAGE_PYTHON_CHRONOLOGIA
+	bool "python-chronologia"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_NUMTAG
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	help
+	  General-purpose calendrical and chronological core.
+
+	  Provides unbounded datetime-compatible dates, half-open
+	  time spans, and a JDN-based calendar, era, regnal and
+	  cycle registry.
+
+	  https://github.com/TigreGotico/chronologia
