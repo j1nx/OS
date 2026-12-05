@@ -1,0 +1,6 @@
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 786d7a1cc52215527761ac20d38e7bc52fba6439
+sha256  177f7795aa7dcb7513710d52f1c79ad41d48f7ffc22db1a4efb356b4fca31f55  ovos-utterance-normalizer-786d7a1cc52215527761ac20d38e7bc52fba6439.tar.gz
+
+# SHA-256 of the upstream Apache-2.0 license.
+sha256  4eeeee2c824d5c8a83d22677c29a305ac0274902319f3a9b2d9dd3c53591c87c  LICENSE

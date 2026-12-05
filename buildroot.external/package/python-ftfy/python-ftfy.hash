@@ -1,0 +1,5 @@
+# SHA-256 of the PyPI source distribution.
+sha256  9b3c3d90f84fb267fe64d375a07b7f8912d817cf86009ae134aa03e1819506ec  ftfy-6.3.1.tar.gz
+
+# Locally computed SHA-256 of the Apache-2.0 license.
+sha256  a0bfc5020bc2e1e820551a0625c70c95faa898c15e737100ff4880aa10197857  LICENSE.txt

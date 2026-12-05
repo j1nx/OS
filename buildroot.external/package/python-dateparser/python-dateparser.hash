@@ -1,0 +1,6 @@
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: 51405bfb5f453ff570add0245c131ae5f162682b
+sha256  ce713619ed5aa5e58bd5a60c394317e8240f344ba786afd2209da04eb30c0e0a  dateparser-51405bfb5f453ff570add0245c131ae5f162682b.tar.gz
+
+# Locally computed SHA-256 of the upstream license file.
+sha256  b75db655bb7a42a8e8561d0db873158bb9dab9d468af244000f02d7dd83e97f4  LICENSE

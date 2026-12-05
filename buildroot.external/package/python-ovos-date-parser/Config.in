@@ -1,0 +1,17 @@
+config BR2_PACKAGE_PYTHON_OVOS_DATE_PARSER
+	bool "python-ovos-date-parser"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_DATEUTIL
+	select BR2_PACKAGE_PYTHON_QUEBRA_FRASES
+	select BR2_PACKAGE_PYTHON_OVOS_NUMBER_PARSER
+	select BR2_PACKAGE_PYTHON_DATEPARSER
+	select BR2_PACKAGE_PYTHON_OVOS_CONFIG
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	select BR2_PACKAGE_PYTHON_LINGUATAG
+	select BR2_PACKAGE_PYTHON_CHRONOLOGIA
+	help
+	  OpenVoiceOS multilingual date and time parsing and
+	  formatting library.
+
+	  https://github.com/OpenVoiceOS/ovos-date-parser

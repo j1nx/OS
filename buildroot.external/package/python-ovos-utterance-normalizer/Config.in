@@ -1,0 +1,12 @@
+config BR2_PACKAGE_PYTHON_OVOS_UTTERANCE_NORMALIZER
+	bool "python-ovos-utterance-normalizer"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_QUEBRA_FRASES
+	select BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	select BR2_PACKAGE_PYTHON_FTFY
+	select BR2_PACKAGE_PYTHON_NUMTAG
+	help
+	  OpenVoiceOS text utterance normalization plugin.
+
+	  https://github.com/OpenVoiceOS/ovos-utterance-normalizer

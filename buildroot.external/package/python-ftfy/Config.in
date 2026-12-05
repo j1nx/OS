@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_FTFY
+	bool "python-ftfy"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_WCWIDTH
+	help
+	  Fixes mojibake and other problems with Unicode text.
+
+	  https://github.com/rspeer/python-ftfy

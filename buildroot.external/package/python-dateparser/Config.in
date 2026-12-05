@@ -1,0 +1,15 @@
+config BR2_PACKAGE_PYTHON_DATEPARSER
+	bool "python-dateparser"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_DATEUTIL
+	select BR2_PACKAGE_PYTHON_PYTZ
+	select BR2_PACKAGE_PYTHON_REGEX
+	select BR2_PACKAGE_PYTHON_TZLOCAL
+	help
+	  Date parsing library designed to parse dates from
+	  different sources and formats.
+
+	  Supports multilingual natural-language date parsing
+	  and timezone-aware date handling.
+
+	  https://github.com/scrapinghub/dateparser
