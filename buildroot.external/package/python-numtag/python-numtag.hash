@@ -1,1 +1,7 @@
-sha256  3e729ca90b2ab6ca47ade068cc43378a385a37f2e00873f57ac355827eae8cc9  numtag-e6ba5605386f085376cad9393665fdcc6f70f6ec.tar.gz
+# SHA-256 of the pinned upstream GitHub archive.
+# Upstream commit: a8f155579b0e57afb1d27e5294eb4b3fd20538b2
+sha256  a9b3ca8e72553e5cddf2413d9e83e18b384be4370f906254316995114c82b21b  numtag-a8f155579b0e57afb1d27e5294eb4b3fd20538b2.tar.gz
+
+# SHA-256 of the upstream Apache-2.0 licenses.
+sha256  ef53706f64637c45a2ba6a04b2f12e13be6708865d3d2b45e3b56f18fce54f55  LICENSE
+sha256  e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96  LICENSE-CLDR
