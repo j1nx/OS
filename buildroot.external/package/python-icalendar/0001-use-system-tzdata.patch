@@ -1,0 +1,10 @@
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -77,7 +77,4 @@
+     "python-dateutil",
+-    # tzdata: IANA timezone database fallback for zoneinfo (required on Windows,
+-    # provides current timezone data on all platforms)
+-    "tzdata>=2025.3",
+     # typing.TypeIs was added in Python 3.13
+     # TODO: remove this dependency here and throughout code
+     # when we eventually drop support for Python 3.12.

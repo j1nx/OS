@@ -1,0 +1,4 @@
+config BR2_PACKAGE_PYTHON_WASSIMA
+    bool "python-wassima"
+    help
+      Access the operating system root certificate store.

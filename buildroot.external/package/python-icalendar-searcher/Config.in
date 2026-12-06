@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_ICALENDAR_SEARCHER
+	bool "python-icalendar-searcher"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_ICALENDAR
+	select BR2_PACKAGE_PYTHON_RECURRING_ICAL_EVENTS
+	help
+	  Search and filter iCalendar data and expand recurring events.
+
+	  https://github.com/PyCalendar/icalendar-searcher

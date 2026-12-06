@@ -1,0 +1,6 @@
+config BR2_PACKAGE_PYTHON_QH3
+    bool "python-qh3"
+    depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+    select BR2_PACKAGE_HOST_RUSTC
+    help
+      QUIC and HTTP/3 implementation for Python, backed by Rust.

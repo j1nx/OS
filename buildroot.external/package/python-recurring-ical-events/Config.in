@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_RECURRING_ICAL_EVENTS
+	bool "python-recurring-ical-events"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_DATEUTIL
+	select BR2_PACKAGE_PYTHON_ICALENDAR
+	select BR2_PACKAGE_PYTHON_X_WR_TIMEZONE
+	help
+	  Calculate recurrence times of events, todos, alarms
+	  and journals based on iCalendar RFC 5545.
+
+	  https://github.com/niccokunzmann/python-recurring-ical-events

@@ -1,0 +1,8 @@
+# SHA-256 of the official PyPI source archive.
+sha256  ed68ae96a5d9790cdf0ea6a933ddafd617523759a8a3fd273c63a4f3c3dcc41c  calendaring_config-0.5.0.tar.gz
+
+# SHA-256 of the upstream Apache-2.0 license.
+sha256  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  COPYING.APACHE
+
+# SHA-256 of the upstream GPL-3.0 license.
+sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  COPYING.GPL

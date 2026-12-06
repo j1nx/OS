@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_X_WR_TIMEZONE
+	bool "python-x-wr-timezone"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_CLICK
+	select BR2_PACKAGE_PYTHON_ICALENDAR
+	help
+	  Converts iCalendar X-WR-TIMEZONE information to RFC 5545 form.
+
+	  https://github.com/PyCalendar/x-wr-timezone

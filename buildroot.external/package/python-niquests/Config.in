@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PYTHON_NIQUESTS
+    bool "python-niquests"
+    select BR2_PACKAGE_PYTHON_CHARSET_NORMALIZER
+    select BR2_PACKAGE_PYTHON_URLLIB3_FUTURE
+    select BR2_PACKAGE_PYTHON_WASSIMA
+    help
+      Modern HTTP client supporting HTTP/1.1, HTTP/2 and HTTP/3.

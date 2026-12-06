@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_URLLIB3_FUTURE
+    bool "python-urllib3-future"
+    depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+    select BR2_PACKAGE_PYTHON_H11
+    select BR2_PACKAGE_PYTHON_JH2
+    select BR2_PACKAGE_PYTHON_QH3
+    help
+      Modern HTTP transport supporting HTTP/1.1, HTTP/2 and HTTP/3.

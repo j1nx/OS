@@ -1,0 +1,5 @@
+# SHA-256 of the official PyPI source archive.
+sha256  e731af31d0b7dec5cd47a1defacd8549e2f36fab1c1995e8b9f042822a0acf8e  recurring_ical_events-3.8.2.tar.gz
+
+# SHA-256 of the upstream LGPL-3.0-or-later license.
+sha256  e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118  LICENSE

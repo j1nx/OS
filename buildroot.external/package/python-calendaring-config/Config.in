@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_CALENDARING_CONFIG
+	bool "python-calendaring-config"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_PYYAML
+	help
+	  Shared configuration loader for Python calendaring libraries.
+
+	  https://github.com/PyCalendar/calendaring-config

@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PYTHON_JH2
+	bool "python-jh2"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  HTTP/2 state-machine based protocol implementation
+	  with an optimized Rust/PyO3 extension.

@@ -1,0 +1,5 @@
+# SHA-256 of the official PyPI source archive.
+sha256  9166c40e6ffd4c0edebabc354e1a1e2cffc1bb473f88007694793757685cc8c3  x_wr_timezone-2.0.1.tar.gz
+
+# SHA-256 of the upstream LGPL-3.0-or-later license.
+sha256  e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118  LICENSE

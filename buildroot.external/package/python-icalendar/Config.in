@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_ICALENDAR
+	bool "python-icalendar"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_DATEUTIL
+	select BR2_TARGET_TZ_INFO
+	help
+	  RFC 5545 compatible parser and generator of iCalendar files.
+
+	  Uses the system IANA timezone database provided by Buildroot.
+
+	  https://github.com/PyCalendar/icalendar
