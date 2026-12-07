@@ -15,4 +15,7 @@ PYTHON_CHRONOLOGIA_DEPENDENCIES = \
 	python-numtag \
 	python-ovos-spec-tools
 
+PYTHON_CHRONOLOGIA_KEEP_PY_FILES = \
+	usr/lib/python3.14/site-packages/chronologia/extract/matcher.py
+
 $(eval $(python-package))

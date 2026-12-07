@@ -1,0 +1,20 @@
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -18,2 +18,2 @@
+-    "caldav~=1.2",
+-    "icalendar~=5.0",
++    "caldav>=3.7.0,<4.0.0",
++    "icalendar>=7.3.2,<8.0.0",
+--- a/util/dav_utils.py
++++ b/util/dav_utils.py
+@@ -49 +49 @@
+-def get_dav_items(calendar: caldav.objects.Calendar, timespan: int = None):
++def get_dav_items(calendar: caldav.Calendar, timespan: int = None):
+--- a/util/alert_manager.py
++++ b/util/alert_manager.py
+@@ -950 +950 @@
+-    def get_dav_calendar(self, service: str, name: str) -> caldav.objects.Calendar:
++    def get_dav_calendar(self, service: str, name: str) -> caldav.Calendar:
+@@ -966 +966 @@
+-    def get_dav_calendars(self) -> List[caldav.objects.Calendar]:
++    def get_dav_calendars(self) -> List[caldav.Calendar]:

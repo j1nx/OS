@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_ALERTS
+	bool "python-ovos-skill-alerts"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	help
+	  OpenVoiceOS skill for managing alerts, reminders,
+	  timers and calendar events.
+
+	  https://github.com/OpenVoiceOS/ovos-skill-alerts

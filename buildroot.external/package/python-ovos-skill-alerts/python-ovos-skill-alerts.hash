@@ -1,0 +1,6 @@
+# SHA-256 of the pinned upstream GitHub source archive.
+# Upstream commit: 2a087d92ac1b162b6910b94c0df0844ffa928d94
+sha256  71146b757510438623c2c439342bf351e305502a79db16bc51287f399b41f8d3  ovos-skill-alerts-2a087d92ac1b162b6910b94c0df0844ffa928d94.tar.gz
+
+# SHA-256 of the upstream BSD-3-Clause license.
+sha256  2b15db2e1d1766468b6cdae3e64b02d47974e047a231b63e234a4684a4cf0517  LICENSE.md
