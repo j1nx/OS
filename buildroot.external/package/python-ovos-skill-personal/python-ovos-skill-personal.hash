@@ -1,0 +1,6 @@
+# SHA-256 of the pinned upstream GitHub source archive.
+# Upstream commit: e9a8ef36ae4b52ec64ea77c9bc8c68c596abc89a
+sha256  3b88baef5f91af28830468b40caeda79b1c24ee866f859c9a1b68dc49bb0dcae  ovos-skill-personal-e9a8ef36ae4b52ec64ea77c9bc8c68c596abc89a.tar.gz
+
+# SHA-256 of the upstream Apache-2.0 license.
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE

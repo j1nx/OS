@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_PERSONAL
+	bool "python-ovos-skill-personal"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	help
+	  OpenVoiceOS skill for answering questions about
+	  the assistant's identity and background.
+
+	  https://github.com/OpenVoiceOS/ovos-skill-personal
