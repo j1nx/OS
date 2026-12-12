@@ -1,0 +1,5 @@
+# Locally computed SHA-256 of the Buildroot Cargo vendor archive.
+sha256  a1f8faede0c757907582e14d5dab00d7a7f608cfe54fb2a08ad3ae42c32239c0  ovos-rust-messagebus-2.2.0-cargo6.tar.gz
+
+# SHA-256 of the upstream license file.
+sha256  60ccd92f4f54ac770646878d8c922ec06638bda0b5af10da6e390960922c7243  LICENSE

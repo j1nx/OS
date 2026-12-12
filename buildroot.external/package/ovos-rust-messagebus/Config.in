@@ -1,0 +1,8 @@
+config BR2_PACKAGE_OVOS_RUST_MESSAGEBUS
+	bool "ovos-rust-messagebus"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Standalone Rust implementation of the OpenVoiceOS message bus.
+
+	  https://github.com/OscillateLabsLLC/ovos-rust-messagebus
