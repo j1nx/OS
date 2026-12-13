@@ -1,6 +1,6 @@
 # SHA-256 of the pinned upstream GitHub archive.
-# Upstream commit: 80b66dce6f4334ad83b088d9cfe3292ac5b43401
-sha256  d337d66fe0492e12e8c32262df2f0b706ba46ab2c6a9b728bcdd8935db36b2b0  ovos-date-parser-80b66dce6f4334ad83b088d9cfe3292ac5b43401.tar.gz
+# Upstream commit: d1d1904bb8c6df0d9a6656abac4a9aa78850e655
+sha256  928ae16b123ba3a9d529b70cced1ebbc8721d259def627cb82ea4b111fc18544  ovos-date-parser-d1d1904bb8c6df0d9a6656abac4a9aa78850e655.tar.gz
 
 # SHA-256 of the upstream Apache-2.0 license file.
 sha256  74d4eb2d2e86dcd53d1a5a4f29d6bdacd608f7cdf867fa854dc400e3095e28f1  LICENSE

@@ -1,3 +1,4 @@
 # SHA-256 of the pinned upstream GitHub archive.
-# Upstream commit: 209a1985983eb4fb19a7238c66a0f1f3ede0f149
-sha256  47acb38074bf9a0e47e9b38d2ca79b425da3b809c508931d376a26a553a719c4  ovos-number-parser-209a1985983eb4fb19a7238c66a0f1f3ede0f149.tar.gz
+# Upstream commit: 9cdd2a04fafd419fe05e84ea8687b5d314493d0e
+sha256  21b798f685f08fa2a25326b4ab944b8d5a10715f952e0325ce451ee72e3a1da3  ovos-number-parser-9cdd2a04fafd419fe05e84ea8687b5d314493d0e.tar.gz
+sha256  74d4eb2d2e86dcd53d1a5a4f29d6bdacd608f7cdf867fa854dc400e3095e28f1  LICENSE

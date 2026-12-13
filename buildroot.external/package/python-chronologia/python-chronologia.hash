@@ -1,3 +1,4 @@
 # SHA-256 of the pinned upstream GitHub archive.
-# Upstream commit: e8d18e21f2c80a6a940e94d3e8832a77aa808de7
-sha256  ca04f4c74ba0a97f24e2561a2e66bffe8bbd7d0a90d368208d4020fb028c8f8b  chronologia-e8d18e21f2c80a6a940e94d3e8832a77aa808de7.tar.gz
+# Upstream commit: f0c20f65d74f950cd87e8e6882ea327310ed0bbf
+sha256  ff0930b55cae31b2cbdb307e0193fe1317bd4a079c4b701e238aa4fbdec27ac5  chronologia-f0c20f65d74f950cd87e8e6882ea327310ed0bbf.tar.gz
+sha256  ef53706f64637c45a2ba6a04b2f12e13be6708865d3d2b45e3b56f18fce54f55  LICENSE
