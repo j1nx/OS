@@ -1,0 +1,12 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_HELLO_WORLD
+	bool "python-ovos-skill-hello-world"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_OVOS_UTILS
+	depends on BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	help
+	  OpenVoiceOS Hello World example skill.
+	  Demonstrates basic skill intents, dialogs, settings
+	  and event handling.
+
+	  https://github.com/OpenVoiceOS/ovos-skill-hello-world

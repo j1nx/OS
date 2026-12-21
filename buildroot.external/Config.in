@@ -68,4 +68,5 @@ menu "Additional drivers, libraries and/or applications"
 	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-ratelim/Config.in"
 	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-geocoder/Config.in"
 	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-ovos-skill-date-time/Config.in"
+	source "$BR2_EXTERNAL_OPENVOICEOS_PATH/package/python-ovos-skill-hello-world/Config.in"
 endmenu
