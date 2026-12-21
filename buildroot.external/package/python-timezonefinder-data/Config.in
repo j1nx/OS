@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_TIMEZONEFINDER_DATA
+	bool "python-timezonefinder-data"
+	depends on BR2_PACKAGE_PYTHON3
+	help
+	  Packaged timezone boundary data for the timezonefinder
+	  Python package.
+
+	  https://github.com/jannikmi/timezonefinder

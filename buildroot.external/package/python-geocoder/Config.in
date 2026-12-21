@@ -1,0 +1,13 @@
+config BR2_PACKAGE_PYTHON_GEOCODER
+	bool "python-geocoder"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_REQUESTS
+	select BR2_PACKAGE_PYTHON_RATELIM
+	select BR2_PACKAGE_PYTHON_CLICK
+	select BR2_PACKAGE_PYTHON_SIX
+	select BR2_PACKAGE_PYTHON_FUTURE
+	help
+	  Geocoding library providing a consistent interface to
+	  multiple geocoding providers.
+
+	  https://github.com/DenisCarriere/geocoder

@@ -1,0 +1,19 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_DATE_TIME
+	bool "python-ovos-skill-date-time"
+	depends on BR2_PACKAGE_PYTHON3
+	select BR2_PACKAGE_PYTHON_PYTZ
+	select BR2_PACKAGE_PYTHON_TZLOCAL
+	select BR2_PACKAGE_PYTHON_TIMEZONEFINDER
+	select BR2_PACKAGE_PYTHON_GEOCODER
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	select BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	select BR2_PACKAGE_PYTHON_OVOS_DATE_PARSER
+	select BR2_PACKAGE_PYTHON_CHRONOLOGIA
+	select BR2_PACKAGE_PYTHON_OVOS_UTTERANCE_NORMALIZER
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	help
+	  OpenVoiceOS skill for date, time, weekday and timezone
+	  queries, including named-place timezone resolution.
+
+	  https://github.com/OpenVoiceOS/ovos-skill-date-time
