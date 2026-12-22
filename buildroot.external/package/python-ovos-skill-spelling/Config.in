@@ -1,0 +1,17 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_SPELLING
+	bool "python-ovos-skill-spelling"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_SIMPLEMATCH
+	depends on BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	depends on BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	depends on BR2_PACKAGE_PYTHON_OVOS_UTILS
+	depends on BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+	select BR2_PACKAGE_PYTHON_KEYWORD_TEMPLATE_MATCHER
+	help
+	  OpenVoiceOS spelling skill.
+
+	  A skill that spells words out loud and displays
+	  the letters on supported devices.
+
+	  https://github.com/OpenVoiceOS/ovos-skill-spelling

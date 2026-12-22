@@ -1,0 +1,13 @@
+config BR2_PACKAGE_PYTHON_KEYWORD_TEMPLATE_MATCHER
+	bool "python-keyword-template-matcher"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_PACKAGE_PYTHON_SIMPLEMATCH
+	depends on BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	depends on BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+	depends on BR2_PACKAGE_PYTHON_OVOS_PLUGIN_MANAGER
+	depends on BR2_PACKAGE_PYTHON_OVOS_UTILS
+	help
+	  Keyword template expansion and slot matching library
+	  with an OVOS intent transformer plugin.
+
+	  https://github.com/OpenVoiceOS/kw-template-matcher
