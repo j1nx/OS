@@ -1,0 +1,18 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_DIAGNOSTICS
+    bool "python-ovos-skill-diagnostics"
+    depends on BR2_PACKAGE_PYTHON3
+    depends on BR2_PACKAGE_PYTHON_OVOS_CORE
+    depends on BR2_PACKAGE_PYTHON_OVOS_CONFIG
+    depends on BR2_PACKAGE_PYTHON_OVOS_DATE_PARSER
+    depends on BR2_PACKAGE_PYTHON_OVOS_LANG_PARSER
+    depends on BR2_PACKAGE_PYTHON_OVOS_NUMBER_PARSER
+    depends on BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+    depends on BR2_PACKAGE_PYTHON_NUMTAG
+    depends on BR2_PACKAGE_PYTHON_PSUTIL
+    help
+      OpenVoiceOS system diagnostics skill.
+
+      Reports system information including CPU, memory, disk,
+      uptime, GPU availability, kernel version and language settings.
+
+      https://github.com/OpenVoiceOS/ovos-skill-diagnostics

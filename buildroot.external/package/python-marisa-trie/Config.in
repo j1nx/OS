@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PYTHON_MARISA_TRIE
+	bool "python-marisa-trie"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Static memory-efficient trie data structure for Python.
+
+	  https://github.com/pytries/marisa-trie

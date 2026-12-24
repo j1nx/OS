@@ -1,0 +1,16 @@
+config BR2_PACKAGE_PYTHON_OVOS_LANG_PARSER
+	bool "python-ovos-lang-parser"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_PYTHON_OVOS_UTILS
+	select BR2_PACKAGE_PYTHON_OVOS_SPEC_TOOLS
+	select BR2_PACKAGE_PYTHON_LANGCODES
+	select BR2_PACKAGE_PYTHON_LANGUAGE_DATA
+	help
+	  OpenVoiceOS multilingual language-name parsing
+	  and formatting library.
+
+	  Provides language name recognition and conversion
+	  between spoken language names and language codes.
+
+	  https://github.com/OpenVoiceOS/ovos-lang-parser

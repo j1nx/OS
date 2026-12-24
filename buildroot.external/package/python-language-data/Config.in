@@ -1,0 +1,11 @@
+config BR2_PACKAGE_PYTHON_LANGUAGE_DATA
+	bool "python-language-data"
+	depends on BR2_PACKAGE_PYTHON3
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_PYTHON_MARISA_TRIE
+	help
+	  Supplementary language data for the langcodes module.
+
+	  Provides language names and related CLDR language data.
+
+	  https://github.com/georgkrause/language_data
