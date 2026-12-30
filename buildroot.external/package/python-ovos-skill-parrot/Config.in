@@ -1,0 +1,12 @@
+config BR2_PACKAGE_PYTHON_OVOS_SKILL_PARROT
+    bool "python-ovos-skill-parrot"
+    depends on BR2_PACKAGE_PYTHON3
+    depends on BR2_PACKAGE_PYTHON_OVOS_BUS_CLIENT
+    depends on BR2_PACKAGE_PYTHON_OVOS_WORKSHOP
+    help
+      OpenVoiceOS Parrot skill.
+
+      Repeats spoken phrases, previous transcriptions and
+      previous TTS output. Also supports continuous parrot mode.
+
+      https://github.com/OpenVoiceOS/ovos-skill-parrot

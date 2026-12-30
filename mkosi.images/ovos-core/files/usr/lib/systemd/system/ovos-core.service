@@ -15,7 +15,7 @@ PartOf=ovos-messagebus.service
 [Service]
 Type=notify
 NotifyAccess=main
-TimeoutStartSec=5min
+TimeoutStartSec=10min
 
 User=ovos
 Group=ovos
